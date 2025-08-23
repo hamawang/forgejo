@@ -807,5 +807,9 @@
 	"form.RunnerName": "Name",
 	"graphs.recent_commits.title": "Number of commits in the past year",
 	"graphs.code_frequency.title": "Code frequency over the history of {0}",
+	"funding.sponsor_button": "Sponsor",
+	"funding.sponsor_header": "Sponsor %s",
+	"funding.invalid_provider_error": "Funding provider %s is unknown",
+	"funding.invalid_yaml_type_error": "%s has a invalid type. Expected string or string array",
 	"meta.last_line": "Thank you for translating Forgejo! This line isn't seen by the users but it serves other purposes in the translation management. You can place a fun fact in the translation instead of translating it."
 }
