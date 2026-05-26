@@ -111,3 +111,7 @@ dialog .actions .ui.button.danger {
 dialog .actions .ui.button .svg {
   margin-inline-end: 5px;
 }
+
+dialog .ui.button.close-dialog {
+  margin-left: auto;
+}
