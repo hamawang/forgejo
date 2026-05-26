@@ -806,7 +806,12 @@
 	"funding.sponsor_button": "Sponsor",
 	"funding.sponsor_repo_header": "Sponsor %s/%s",
 	"funding.sponsor_user_header": "Sponsor %s",
-	"funding.invalid_provider_error": "Funding provider %s is unknown",
-	"funding.invalid_yaml_type_error": "%s has a invalid type. Expected string or string array",
+	"funding.config_parsing_error": {
+		"one": "Error parsing funding config:",
+		"other": "Errors parsing funding config:"
+	},
+	"funding.invalid_provider_error": "Unknown funding platform: %s",
+	"funding.invalid_yaml_type_error": "%s has an invalid type. Expected string or string array",
+	"funding.unknown_error": "Unknown error: %s",
 	"meta.last_line": "Thank you for translating Forgejo! This line isn't seen by the users but it serves other purposes in the translation management. You can place a fun fact in the translation instead of translating it."
 }
