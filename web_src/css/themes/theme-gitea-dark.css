@@ -236,6 +236,7 @@
   --color-overlay-backdrop: #080808c0;
   --color-selection-bg: var(--color-primary-light-1);
   --color-selection-fg: var(--color-white);
+  --color-icon-sponsor: #db61a2;
   /* pattern colors for image diff */
   --checkerboard-color-1: #313131;
   --checkerboard-color-2: #212121;

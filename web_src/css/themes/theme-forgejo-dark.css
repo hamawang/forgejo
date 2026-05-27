@@ -203,7 +203,6 @@
   --color-thin-red: oklch(var(--thin-lightness) var(--regular-chroma) 27deg);
   --color-thin-purple: oklch(var(--thin-lightness) var(--regular-chroma) 298deg);
   --color-thin-orange: oklch(var(--thin-lightness) var(--regular-chroma) 41deg);
-  --color-icon-sponsor: #db61a2;
 
   /* Ditto but when additional highlight is needed, e.g. on user interaction */
   --thin-lightness-highlight: 0.75;
@@ -278,6 +277,7 @@
   --color-overlay-backdrop: #080808c0;
   --color-selection-bg: var(--steel-100);
   --color-selection-fg: var(--color-pure-black);
+  --color-icon-sponsor: #db61a2;
   /* pattern colors for image diff */
   --checkerboard-color-1: #474747;
   --checkerboard-color-2: #313131;

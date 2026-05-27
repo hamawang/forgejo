@@ -276,6 +276,7 @@
   --color-overlay-backdrop: #080808c0;
   --color-selection-bg: var(--steel-450);
   --color-selection-fg: var(--color-white);
+  --color-icon-sponsor: #bf3989;
   /* pattern colors for gradient */
   --checkerboard-color-1: #ffffff;
   --checkerboard-color-2: #e5e5e5;
@@ -285,7 +286,6 @@
   --color-indicator-idle-20: #16a34a33;
   --color-indicator-active: #2185d0;
   --color-indicator-active-20: #2185d033;
-  --color-icon-sponsor: #bf3989;
   accent-color: var(--color-accent);
   color-scheme: light;
 }
