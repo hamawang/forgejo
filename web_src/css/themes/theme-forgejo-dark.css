@@ -203,6 +203,7 @@
   --color-thin-red: oklch(var(--thin-lightness) var(--regular-chroma) 27deg);
   --color-thin-purple: oklch(var(--thin-lightness) var(--regular-chroma) 298deg);
   --color-thin-orange: oklch(var(--thin-lightness) var(--regular-chroma) 41deg);
+  --color-icon-sponsor: #db61a2;
 
   /* Ditto but when additional highlight is needed, e.g. on user interaction */
   --thin-lightness-highlight: 0.75;
