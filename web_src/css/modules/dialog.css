@@ -112,6 +112,6 @@ dialog .actions .ui.button .svg {
   margin-inline-end: 5px;
 }
 
-dialog .ui.button.close-dialog {
+dialog .close.icon {
   margin-inline-start: auto;
 }
