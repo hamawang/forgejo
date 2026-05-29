@@ -9,6 +9,7 @@ import (
 	actions_model "forgejo.org/models/actions"
 	access_model "forgejo.org/models/perm/access"
 	user_model "forgejo.org/models/user"
+	"forgejo.org/modules/actions"
 	api "forgejo.org/modules/structs"
 )
 
@@ -82,4 +83,32 @@ func ToActionRunJob(job *actions_model.ActionRunJob) *api.ActionRunJob {
 		TaskID:  job.TaskID,
 		Status:  job.Status.String(),
 	}
+}
+
+// ToActionRunJobWithSteps mirrors ToActionRunJob and additionally populates
+// the Steps slice from actions.FullSteps(task), which synthesizes the
+// "Set up job" head and "Complete job" tail around the workflow's real
+// steps. Pass a nil task to leave Steps empty (e.g. when the job has not
+// been picked up by a runner yet).
+//
+// Caller must have already loaded task.Steps via task.LoadAttributes(ctx)
+// (or equivalent); FullSteps does not lazy-load.
+func ToActionRunJobWithSteps(job *actions_model.ActionRunJob, task *actions_model.ActionTask) *api.ActionRunJob {
+	out := ToActionRunJob(job)
+	if out == nil || task == nil {
+		return out
+	}
+
+	full := actions.FullSteps(task)
+	out.Steps = make([]*api.ActionRunJobStep, len(full))
+	for i, s := range full {
+		out.Steps[i] = &api.ActionRunJobStep{
+			Number:  int64(i),
+			Name:    s.Name,
+			Status:  s.Status.String(),
+			Started: s.Started.AsTime(),
+			Stopped: s.Stopped.AsTime(),
+		}
+	}
+	return out
 }

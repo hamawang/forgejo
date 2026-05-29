@@ -1474,6 +1474,106 @@ func DeleteActionArtifact(ctx *context.APIContext) {
 	ctx.Status(http.StatusNoContent)
 }
 
+// GetActionJob returns a single action job, including its synthesized step
+// list (head "Set up job", real steps, tail "Complete job"). Each step's
+// `number` is the value the job-logs endpoint's `?step=` filter accepts.
+func GetActionJob(ctx *context.APIContext) {
+	// swagger:operation GET /repos/{owner}/{repo}/actions/jobs/{job_id} repository repoGetActionJob
+	// ---
+	// summary: Get a single action run job, including its step list
+	// description: >
+	//   Returns the action job plus the ordered list of steps that make up its
+	//   execution. The first entry is always the synthesized "Set up job"
+	//   pseudo-step (number=0) and the last is "Complete job"; real workflow
+	//   steps are in between. The `number` field on each step is the value
+	//   accepted by the `?step=` filter on the job-logs endpoint. Pass
+	//   `?attempt=N` to inspect a specific historical attempt's steps; omit
+	//   to inspect the latest attempt. A job that has never been picked up by
+	//   a runner returns the job metadata with `steps` omitted (or empty).
+	// produces:
+	// - application/json
+	// parameters:
+	// - name: owner
+	//   in: path
+	//   description: owner of the repo
+	//   type: string
+	//   required: true
+	// - name: repo
+	//   in: path
+	//   description: name of the repo
+	//   type: string
+	//   required: true
+	// - name: job_id
+	//   in: path
+	//   description: ID of the workflow job
+	//   type: integer
+	//   format: int64
+	//   required: true
+	// - name: attempt
+	//   in: query
+	//   description: 1-based attempt number matching the value of `attempt` in the job listing; omit to inspect the latest attempt of the job
+	//   type: integer
+	//   format: int64
+	//   required: false
+	// responses:
+	//   "200":
+	//     "$ref": "#/responses/ActionRunJob"
+	//   "401":
+	//     "$ref": "#/responses/unauthorized"
+	//   "403":
+	//     "$ref": "#/responses/forbidden"
+	//   "404":
+	//     "$ref": "#/responses/notFound"
+
+	jobID := ctx.ParamsInt64(":job_id")
+
+	job, err := actions_model.GetRunJobByID(ctx, jobID)
+	if err != nil {
+		if errors.Is(err, util.ErrNotExist) {
+			ctx.Error(http.StatusNotFound, "GetRunJobByID", err)
+		} else {
+			ctx.Error(http.StatusInternalServerError, "GetRunJobByID", err)
+		}
+		return
+	}
+	if job.RepoID != ctx.Repo.Repository.ID {
+		ctx.Error(http.StatusNotFound, "GetRunJobByID", util.ErrNotExist)
+		return
+	}
+
+	var task *actions_model.ActionTask
+	if attemptStr := ctx.FormString("attempt"); attemptStr != "" {
+		task, err = actions_model.GetTaskByJobAttempt(ctx, job.ID, ctx.FormInt64("attempt"))
+		if err != nil {
+			if errors.Is(err, util.ErrNotExist) {
+				ctx.Error(http.StatusNotFound, "GetTaskByJobAttempt", err)
+			} else {
+				ctx.Error(http.StatusInternalServerError, "GetTaskByJobAttempt", err)
+			}
+			return
+		}
+	} else if job.TaskID != 0 {
+		task, err = actions_model.GetTaskByID(ctx, job.TaskID)
+		if err != nil {
+			ctx.Error(http.StatusInternalServerError, "GetTaskByID", err)
+			return
+		}
+	}
+
+	if task != nil {
+		// Targeted step load — LoadAttributes pulls job + run too, which we
+		// don't need here.
+		steps, err := actions_model.GetTaskStepsByTaskID(ctx, task.ID)
+		if err != nil {
+			ctx.Error(http.StatusInternalServerError, "GetTaskStepsByTaskID", err)
+			return
+		}
+		task.Steps = steps
+	}
+
+	ctx.JSON(http.StatusOK, convert.ToActionRunJobWithSteps(job, task))
+}
+
 // GetActionJobLogs serves plaintext logs for a single action job.
 func GetActionJobLogs(ctx *context.APIContext) {
 	// swagger:operation GET /repos/{owner}/{repo}/actions/jobs/{job_id}/logs repository repoGetActionJobLogs
@@ -1484,7 +1584,8 @@ func GetActionJobLogs(ctx *context.APIContext) {
 	//   most recent attempt is returned (ActionRunJob.TaskID tracks the latest
 	//   task). Pass `?attempt=N` to fetch the log for a specific historical
 	//   attempt; the value matches the `attempt` field returned by the job
-	//   listing endpoints.
+	//   listing endpoints. Pass `?step=N` to narrow to a single step (using
+	//   the `number` field from `GET /actions/jobs/{job_id}`).
 	// produces:
 	// - text/plain
 	// parameters:
@@ -1510,6 +1611,16 @@ func GetActionJobLogs(ctx *context.APIContext) {
 	//   type: integer
 	//   format: int64
 	//   required: false
+	// - name: step
+	//   in: query
+	//   description: >
+	//     Step number to filter to. Use the `number` field from
+	//     `GET /repos/{owner}/{repo}/actions/jobs/{job_id}` — 0 is the
+	//     synthesized "Set up job" head, the last index is the "Complete job"
+	//     tail, real steps are in between. Returns only that step's slice of
+	//     the log. Range requests still work over the slice.
+	//   type: integer
+	//   required: false
 	// responses:
 	//   "200":
 	//     description: Plaintext log content
@@ -1533,12 +1644,18 @@ func GetActionJobLogs(ctx *context.APIContext) {
 		attempt = optional.Some(ctx.FormInt64("attempt"))
 	}
 
-	reader, filename, modtime, err := actions_service.OpenJobLogReader(ctx, ctx.Repo.Repository, jobID, attempt)
+	var stepFilter optional.Option[int]
+	if ctx.FormString("step") != "" {
+		stepFilter = optional.Some(ctx.FormInt("step"))
+	}
+
+	reader, filename, modtime, err := actions_service.OpenJobLogReader(ctx, ctx.Repo.Repository, jobID, attempt, stepFilter)
 	if err != nil {
 		switch {
 		case errors.Is(err, util.ErrNotExist),
 			errors.Is(err, actions_service.ErrJobNotExecuted),
-			errors.Is(err, actions_service.ErrLogsExpired):
+			errors.Is(err, actions_service.ErrLogsExpired),
+			errors.Is(err, actions_service.ErrStepOutOfRange):
 			ctx.Error(http.StatusNotFound, "OpenJobLogReader", err)
 		default:
 			ctx.Error(http.StatusInternalServerError, "OpenJobLogReader", err)
