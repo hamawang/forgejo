@@ -7,8 +7,11 @@ import (
 	"html/template"
 	"net/http"
 
+	"forgejo.org/models/db"
 	quota_model "forgejo.org/models/quota"
+	repo_model "forgejo.org/models/repo"
 	"forgejo.org/modules/base"
+	"forgejo.org/modules/optional"
 	"forgejo.org/modules/setting"
 	"forgejo.org/services/context"
 )
@@ -18,6 +21,7 @@ import (
 func StorageOverview(ctx *context.Context, userID int64, tpl base.TplName) {
 	if !setting.Quota.Enabled {
 		ctx.NotFound("MustEnableQuota", nil)
+		return
 	}
 	ctx.Data["Title"] = ctx.Tr("settings.storage_overview")
 	ctx.Data["PageIsStorageOverview"] = true
@@ -85,6 +89,43 @@ func StorageOverview(ctx *context.Context, userID int64, tpl base.TplName) {
 		)
 	}
 	ctx.Data["QuotaGroups"] = quotaGroups
+
+	// Repository list with pagination and sort
+	sortOrder := ctx.FormString("sort")
+	if _, ok := repo_model.OrderByFlatMap[sortOrder]; !ok {
+		sortOrder = "reversegitsize"
+	}
+	ctx.Data["SortType"] = sortOrder
+
+	page := ctx.FormInt("page")
+	if page <= 0 {
+		page = 1
+	}
+
+	pageSize := setting.UI.Admin.RepoPagingNum
+	repos, count, err := repo_model.SearchRepository(ctx, &repo_model.SearchRepoOptions{
+		ListOptions: db.ListOptions{
+			Page:     page,
+			PageSize: pageSize,
+		},
+		Actor:       ctx.Doer,
+		OwnerID:     userID,
+		OrderBy:     repo_model.OrderByFlatMap[sortOrder],
+		AllPublic:   false,
+		Collaborate: optional.Some(false), // storage overview lists only owned repositories, matching quota accounting
+		Private:     true,                 // include the owner's private repositories
+	})
+	if err != nil {
+		ctx.ServerError("SearchRepository", err)
+		return
+	}
+	ctx.Data["Repos"] = repos
+	ctx.Data["Total"] = count
+
+	pager := context.NewPagination(int(count), pageSize, page, 5)
+	pager.SetDefaultParams(ctx)
+	pager.AddParamString("sort", sortOrder)
+	ctx.Data["Page"] = pager
 
 	ctx.HTML(http.StatusOK, tpl)
 }
