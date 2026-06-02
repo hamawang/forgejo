@@ -814,6 +814,7 @@
 	"funding.duplicate_entry_error": "Duplicate entry for key '%s': %s",
 	"funding.provider_disallowed_error": "Funding provider %s is not allowed",
 	"funding.n_too_many_of_provider_error": "Expected up to %d of funding provider %s",
+	"funding.bad_input_error": "Value for key '%s' does not match pattern /%s/",
 	"funding.parse_url_error": "Invalid URL value for key '%s': %v",
 	"funding.invalid_yaml_type_error": "Invalid type for key '%s', expected a string or string array",
 	"funding.unknown_error": "Unknown error: %s",
