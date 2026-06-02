@@ -123,8 +123,7 @@ dialog .actions .ui.button .svg {
   margin-inline-end: 5px;
 }
 
-dialog .close.icon {
-  aspect-ratio: 1;
+dialog .toast-close {
   margin-inline-start: auto;
 }
 
