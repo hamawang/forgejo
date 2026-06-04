@@ -6,6 +6,7 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -21,6 +22,7 @@ import (
 	asymkey_model "forgejo.org/models/asymkey"
 	git_model "forgejo.org/models/git"
 	"forgejo.org/models/perm"
+	// repo_model "forgejo.org/models/repo"
 	"forgejo.org/modules/git"
 	"forgejo.org/modules/json"
 	"forgejo.org/modules/log"
@@ -38,6 +40,9 @@ import (
 
 const (
 	lfsAuthenticateVerb = "git-lfs-authenticate"
+	lfsTransferVerb = "git-lfs-transfer"
+	lfsTransferDownload = "download"
+	lfsTransferUpload = "upload"
 )
 
 // CmdServ represents the available serv sub-command.
@@ -84,6 +89,7 @@ var (
 		"git-upload-archive": perm.AccessModeRead,
 		"git-receive-pack":   perm.AccessModeWrite,
 		lfsAuthenticateVerb:  perm.AccessModeNone,
+		lfsTransferVerb:      perm.AccessModeNone,
 	}
 	alphaDashDotPattern = regexp.MustCompile(`[^\w-\.]`)
 )
@@ -110,19 +116,33 @@ func fail(ctx context.Context, userMessage, logMsgFmt string, args ...any) error
 
 	if logMsgFmt != "" {
 		logMsg := fmt.Sprintf(logMsgFmt, args...)
-		if !setting.IsProd {
-			_, _ = fmt.Fprintln(os.Stderr, "Forgejo:", logMsg)
-		}
-		if userMessage != "" {
-			if unicode.IsPunct(rune(userMessage[len(userMessage)-1])) {
-				logMsg = userMessage + " " + logMsg
-			} else {
-				logMsg = userMessage + ". " + logMsg
-			}
-		}
-		_ = sshLog(ctx, log.ERROR, logMsg)
+		logFail(ctx, userMessage, logMsg)
 	}
 	return cli.Exit("", 1)
+}
+
+// LFS transfer should not print anything in stdout like fail
+// Also
+func lfsTransferFail(ctx context.Context, msg string, args ...any) error {
+	if len(args) == 0 {
+		logFail(ctx, msg, msg)
+	}
+	logFail(ctx, msg[:len(msg) - 4], fmt.Sprintf(msg, args...))  // Trimming final ": %X"
+	return cli.Exit("", 1)
+}
+
+func logFail(ctx context.Context, userMessage, logMsg string) {
+	if !setting.IsProd {
+		_, _ = fmt.Fprintln(os.Stderr, "Forgejo:", logMsg)
+	}
+	if userMessage != "" {
+		if unicode.IsPunct(rune(userMessage[len(userMessage)-1])) {
+			logMsg = userMessage + " " + logMsg
+		} else {
+			logMsg = userMessage + ". " + logMsg
+		}
+	}
+	_ = sshLog(ctx, log.ERROR, logMsg)
 }
 
 // handleCliResponseExtra handles the extra response from the cli sub-commands
@@ -210,9 +230,13 @@ func runServ(ctx context.Context, c *cli.Command) error {
 	repoPath := strings.TrimPrefix(words[1], "/")
 
 	var lfsVerb string
-	if verb == lfsAuthenticateVerb {
+	if verb == lfsAuthenticateVerb || verb == lfsTransferVerb {
 		if !setting.LFS.StartServer {
-			return fail(ctx, "Unknown git command", "LFS authentication request over SSH denied, LFS support is disabled")
+			if verb == lfsAuthenticateVerb {
+				return fail(ctx, "Unknown git command", "LFS authentication request over SSH denied, LFS support is disabled")
+			} else {
+				return fail(ctx, "Unknown git command", "LFS transfer request over SSH denied, LFS support is disabled")
+			}
 		}
 
 		if len(words) > 2 {
@@ -260,7 +284,7 @@ func runServ(ctx context.Context, c *cli.Command) error {
 		return fail(ctx, "Unknown git command", "Unknown git command %s", verb)
 	}
 
-	if verb == lfsAuthenticateVerb {
+	if verb == lfsAuthenticateVerb || verb == lfsTransferVerb {
 		switch lfsVerb {
 		case "upload":
 			requestedMode = perm.AccessModeWrite
@@ -269,6 +293,136 @@ func runServ(ctx context.Context, c *cli.Command) error {
 		default:
 			return fail(ctx, "Unknown LFS verb", "Unknown lfs verb %s", lfsVerb)
 		}
+	}
+
+	// LFS transfer
+	if verb == lfsTransferVerb {
+		if len(words) < 3 {
+			return lfsTransferFail(ctx, "Too few arguments: %v", words)
+		}
+		if lfsVerb != lfsTransferDownload && lfsVerb != lfsTransferUpload {
+			return lfsTransferFail(ctx, "Unexpected operation: %v", lfsVerb)
+		}
+
+		// TODO: unable repository fetching -> right now error "Forgejo: Panic: interface conversion: interface is nil, not db.Engined"
+		// _, err := repo_model.GetRepositoryByOwnerAndName(ctx, username, reponame)
+		// if err != nil {
+		// 	log.Debug("Could not find repository: %s/%s - %s", username, reponame, err)
+		// 	return lfsTransferFail(ctx, "You must have pull access: %q", reponame)
+		// }
+
+		pktAdapter := lfs.NewPktAdapter(os.Stdin, os.Stdout)
+
+		pktAdapter.WriteData(lfs.GetCapabilityAdvertisement())
+		pktAdapter.WriteFlush()
+
+		packets, err := pktAdapter.Read()
+		if err != nil {
+			return lfsTransferFail(ctx, "Failed to read capability response: %v", err)
+		} else if len(packets) != 1 {
+			return lfsTransferFail(ctx, "Unexpected capability response: more than 1 packet received",)
+		}
+
+		quitExpected := false
+		var finalErr error
+		if !lfs.CheckVersionCommand(packets[0]) {
+			pktAdapter.WriteHttpError(400, "Unexpected version received")
+			return lfsTransferFail(ctx, "Failed to match capability: %q", packets[0])
+		} else {
+			err = pktAdapter.WriteHttpOK()
+		}
+
+		for {
+			packets, err = pktAdapter.Read()
+			if err != nil {
+				pktAdapter.WriteHttpError(400, "Failed to read LFS command")
+				return lfsTransferFail(ctx, "Failed to read LFS command: %v", err)
+			} else if len(packets) == 0 {
+				pktAdapter.WriteHttpError(400, "Unexpected empty LFS command")
+				return lfsTransferFail(ctx, "Unexpected empty LFS command")
+			}
+
+			command := string(packets[0][:len(packets[0]) - 1])
+			if command == "quit" {
+				quitErr := pktAdapter.WriteHttpOK()
+				if quitErr != nil {
+					if finalErr != nil {
+						finalErr = errors.Join(finalErr, quitErr)
+					} else {
+						finalErr = quitErr
+					}
+				}
+				break
+			} else if quitExpected {
+				return lfsTransferFail(ctx, "Unexpected LFS command waiting for quit: %q", packets)
+			}
+
+			if command == "batch" {
+				_, oidLines, err := lfs.ParseBatchRequest(packets[1:])
+				if err != nil {
+					statusErr := pktAdapter.WriteHttpError(400, fmt.Sprintf("Error parsing batch request: %v", err))
+					if statusErr != nil {
+						finalErr = errors.Join(err, statusErr)
+					} else {
+						finalErr = err
+					}
+					quitExpected = true
+					continue
+				}
+				var batchOidLine lfs.PktLine
+				for _, oidLine := range oidLines {
+					batchLine, err := pktAdapter.NewPktLine(fmt.Appendf(nil, "%s %d download", oidLine.Oid, oidLine.Size))
+					if err != nil {
+						statusErr := pktAdapter.WriteHttpError(400, fmt.Sprintf("Error creating batch response: %v", err))
+						if statusErr != nil {
+							finalErr = errors.Join(err, statusErr)
+						} else {
+							finalErr = err
+						}
+						quitExpected = true
+						break
+					}
+					batchOidLine = append(batchOidLine, batchLine...)
+				}
+				if quitExpected {
+					continue
+				}
+				statusPkt, err := pktAdapter.NewPktLine(fmt.Appendf(nil, "status %d\n", 200))
+				if err != nil {
+					return lfsTransferFail(ctx, "Error creating status PktLine: %v", err)
+				}
+				if err := pktAdapter.Write2SplitPacket(statusPkt, batchOidLine); err != nil {
+					return lfsTransferFail(ctx, "Error sending batch response: %v", err)
+				}
+			} else if strings.HasPrefix(command, "get-object") {
+				_, oid, found := strings.Cut(command, " ")
+				if !found {
+					err := pktAdapter.WriteHttpError(400, fmt.Sprintf("Cannot find oid in get-object request: %q", command))
+					if err != nil {
+						return lfsTransferFail(ctx, "Error error status: %v", err)
+					}
+					quitExpected = true
+					break
+				}
+				statusErr := pktAdapter.WriteHttpError(400, fmt.Sprintf("Not implemented: %q", oid))
+				if statusErr != nil {
+					finalErr = errors.Join(err, statusErr)
+				} else {
+					finalErr = err
+				}
+				quitExpected = true
+				continue
+			} else {
+				if err := pktAdapter.WriteHttpError(400, fmt.Sprintf("Unrecognized command: %q", command)); err != nil {
+					return lfsTransferFail(ctx, "Unrecognized LFS command: %v", err)
+				}
+				quitExpected = true
+			}
+		}
+		if err != nil {
+			return lfsTransferFail(ctx, "Error during LFS transfer: %v", err)
+		}
+		return nil
 	}
 
 	results, extra := private.ServCommand(ctx, keyID, username, reponame, requestedMode, verb, lfsVerb)
