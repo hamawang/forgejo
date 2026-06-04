@@ -202,6 +202,11 @@ tidelift: ["npm/example"]
 custom: example.com
 `},
 	}}, nil)
+	newRepo(t, 2, "funding_empty", nil, []FileChanges{{
+		Filename: ".forgejo/FUNDING.yml",
+		Versions: []string{`
+`},
+	}}, nil)
 	newRepo(t, 2, "funding_evil", nil, []FileChanges{{
 		Filename: ".forgejo/FUNDING.yml",
 		Versions: []string{`
