@@ -122,7 +122,6 @@ func fail(ctx context.Context, userMessage, logMsgFmt string, args ...any) error
 }
 
 // LFS transfer should not print anything in stdout like fail
-// Also
 func lfsTransferFail(ctx context.Context, msg string, args ...any) error {
 	if len(args) == 0 {
 		logFail(ctx, msg, msg)
@@ -362,10 +361,9 @@ func runServ(ctx context.Context, c *cli.Command) error {
 				if err != nil {
 					statusErr := pktAdapter.WriteHttpError(400, fmt.Sprintf("Error parsing batch request: %v", err))
 					if statusErr != nil {
-						finalErr = errors.Join(err, statusErr)
-					} else {
-						finalErr = err
+						return lfsTransferFail(ctx, "Failed reporting error during batch request parsing: %v", errors.Join(err, statusErr))
 					}
+					finalErr = err
 					quitExpected = true
 					continue
 				}
@@ -375,10 +373,9 @@ func runServ(ctx context.Context, c *cli.Command) error {
 					if err != nil {
 						statusErr := pktAdapter.WriteHttpError(400, fmt.Sprintf("Error creating batch response: %v", err))
 						if statusErr != nil {
-							finalErr = errors.Join(err, statusErr)
-						} else {
-							finalErr = err
+							return lfsTransferFail(ctx, "Failed reporting error during batch response: %v", errors.Join(err, statusErr))
 						}
+						finalErr = err
 						quitExpected = true
 						break
 					}
@@ -406,10 +403,9 @@ func runServ(ctx context.Context, c *cli.Command) error {
 				}
 				statusErr := pktAdapter.WriteHttpError(400, fmt.Sprintf("Not implemented: %q", oid))
 				if statusErr != nil {
-					finalErr = errors.Join(err, statusErr)
-				} else {
-					finalErr = err
+					return lfsTransferFail(ctx, "Failed reporting error during get-object parsing: %v", errors.Join(err, statusErr))
 				}
+				finalErr = err
 				quitExpected = true
 				continue
 			} else {
@@ -419,8 +415,8 @@ func runServ(ctx context.Context, c *cli.Command) error {
 				quitExpected = true
 			}
 		}
-		if err != nil {
-			return lfsTransferFail(ctx, "Error during LFS transfer: %v", err)
+		if finalErr != nil {
+			return lfsTransferFail(ctx, "Unexpected error during LFS transfer: %v", err)
 		}
 		return nil
 	}
