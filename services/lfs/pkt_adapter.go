@@ -40,7 +40,7 @@ func (p *PktAdapter) readPacket() ([]byte, int, error) {
 	}
 	pktLen, err := strconv.ParseInt(string(pktLenHex[:]), 16, 0)
 	if err != nil {
-		return nil, 0, errors.New("Failed to parse packet length.")
+		return nil, 0, errors.New("failed to parse packet length")
 	}
 
 	if pktLen <= 1 {
@@ -65,7 +65,7 @@ func (p *PktAdapter) Read() ([][]byte, error) {
 		if err != nil {
 			return nil, fmt.Errorf("Failed to read packet: %v", err)
 		}
-		if pktLen == 0 {  // flush pkt
+		if pktLen == 0 { // flush pkt
 			break
 		} else if pktLen == 1 { // delim pkt
 			list = append(list, nil)
@@ -75,7 +75,6 @@ func (p *PktAdapter) Read() ([][]byte, error) {
 	}
 	return list, nil
 }
-
 
 func (p *PktAdapter) NewPktLine(data []byte) (PktLine, error) {
 	if len(data) > MaxPacketLength {
@@ -124,21 +123,35 @@ func (p *PktAdapter) WriteStr(msg string) error {
 	return p.Write(packet)
 }
 
-
-func (p *PktAdapter) WriteHttpOK() error {
-	if err := p.WriteStr("status 200"); err != nil { return err }
+func (p *PktAdapter) WriteHTTPOK() error {
+	if err := p.WriteStr("status 200"); err != nil {
+		return err
+	}
 	return p.WriteFlush()
 }
 
-func (p *PktAdapter) Write2SplitPacket(pkt1 PktLine, pkt2 PktLine) error {
-	log.Debug("Sending split packet: %q and %q", pkt1, pkt2)
-	if err := p.Write(pkt1); err != nil { return err }
-	if err := p.WriteDelim(); err != nil { return err }
-	if err := p.Write(pkt2); err != nil { return err }
+func (p *PktAdapter) WriteSplitPacket(packets ...PktLine) error {
+	if len(packets) == 0 {
+		return nil
+	}
+
+	if err := p.Write(packets[0]); err != nil {
+		return err
+	}
+	if len(packets) > 1 {
+		for _, pkt := range packets[1:] {
+			if err := p.WriteDelim(); err != nil {
+				return err
+			}
+			if err := p.Write(pkt); err != nil {
+				return err
+			}
+		}
+	}
 	return p.WriteFlush()
 }
 
-func (p *PktAdapter) WriteHttpError(status int, msg string) error {
+func (p *PktAdapter) WriteHTTPError(status int, msg string) error {
 	statusPkt, err := p.NewPktLine(fmt.Appendf(nil, "status %d\n", status))
 	if err != nil {
 		return err
@@ -147,5 +160,5 @@ func (p *PktAdapter) WriteHttpError(status int, msg string) error {
 	if err != nil {
 		return err
 	}
-	return p.Write2SplitPacket(statusPkt, msgPkt)
+	return p.WriteSplitPacket(statusPkt, msgPkt)
 }

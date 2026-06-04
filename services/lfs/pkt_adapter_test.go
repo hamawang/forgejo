@@ -5,10 +5,10 @@ import (
 	"testing"
 )
 
-func TestPktAdapter_WriteHttpError(t *testing.T) {
+func TestPktAdapter_WriteHTTPError(t *testing.T) {
 	tests := []struct {
-		name string // description of test
-		msg  string
+		name     string // description of test
+		msg      string
 		expected []byte
 	}{
 		{"Error message", "Not implemented", []byte("000fstatus400\n00010014Not implemented\n0000")},
@@ -19,7 +19,7 @@ func TestPktAdapter_WriteHttpError(t *testing.T) {
 			var in bytes.Buffer
 			var out bytes.Buffer
 			p := NewPktAdapter(&in, &out)
-			gotErr := p.WriteHttpError(400, tt.msg)
+			gotErr := p.WriteHTTPError(400, tt.msg)
 			if gotErr != nil {
 				t.Errorf("WriteHttpError() failed: %v", gotErr)
 			}
@@ -30,12 +30,12 @@ func TestPktAdapter_WriteHttpError(t *testing.T) {
 	}
 }
 
-func TestPktAdapter_WriteHttpOK(t *testing.T) {
+func TestPktAdapter_WriteHTTPOK(t *testing.T) {
 	expected := []byte("000fstatus200\n0000")
 	var in bytes.Buffer
 	var out bytes.Buffer
 	p := NewPktAdapter(&in, &out)
-	gotErr := p.WriteHttpOK()
+	gotErr := p.WriteHTTPOK()
 	if gotErr != nil {
 		t.Errorf("WriteHttpOK() failed: %v", gotErr)
 	}
@@ -43,7 +43,6 @@ func TestPktAdapter_WriteHttpOK(t *testing.T) {
 		t.Errorf("WriteHttpError() output should be \"%s\" but got \"%s\"", expected, out.Bytes())
 	}
 }
-
 
 func TestPktAdapter_Write2SplitPacket(t *testing.T) {
 	expected := []byte("00eversion=1\n0000000fstatus 400\n00010020Unexpected version received\n0000")
@@ -58,7 +57,7 @@ func TestPktAdapter_Write2SplitPacket(t *testing.T) {
 	if err != nil {
 		t.Errorf("NewStrPktLine() failed: %v", err)
 	}
-	gotErr := p.Write2SplitPacket(pkt1 ,pkt2)
+	gotErr := p.WriteSplitPacket(pkt1, pkt2)
 	if gotErr != nil {
 		t.Errorf("WriteHttpOK() failed: %v", gotErr)
 	}

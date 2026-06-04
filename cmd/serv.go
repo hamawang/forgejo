@@ -40,9 +40,9 @@ import (
 
 const (
 	lfsAuthenticateVerb = "git-lfs-authenticate"
-	lfsTransferVerb = "git-lfs-transfer"
+	lfsTransferVerb     = "git-lfs-transfer"
 	lfsTransferDownload = "download"
-	lfsTransferUpload = "upload"
+	lfsTransferUpload   = "upload"
 )
 
 // CmdServ represents the available serv sub-command.
@@ -126,7 +126,7 @@ func lfsTransferFail(ctx context.Context, msg string, args ...any) error {
 	if len(args) == 0 {
 		logFail(ctx, msg, msg)
 	}
-	logFail(ctx, msg[:len(msg) - 4], fmt.Sprintf(msg, args...))  // Trimming final ": %X"
+	logFail(ctx, msg[:len(msg)-4], fmt.Sprintf(msg, args...)) // Trimming final ": %X"
 	return cli.Exit("", 1)
 }
 
@@ -233,9 +233,8 @@ func runServ(ctx context.Context, c *cli.Command) error {
 		if !setting.LFS.StartServer {
 			if verb == lfsAuthenticateVerb {
 				return fail(ctx, "Unknown git command", "LFS authentication request over SSH denied, LFS support is disabled")
-			} else {
-				return fail(ctx, "Unknown git command", "LFS transfer request over SSH denied, LFS support is disabled")
 			}
+			return fail(ctx, "Unknown git command", "LFS transfer request over SSH denied, LFS support is disabled")
 		}
 
 		if len(words) > 2 {
@@ -312,38 +311,55 @@ func runServ(ctx context.Context, c *cli.Command) error {
 
 		pktAdapter := lfs.NewPktAdapter(os.Stdin, os.Stdout)
 
-		pktAdapter.WriteData(lfs.GetCapabilityAdvertisement())
-		pktAdapter.WriteFlush()
+		err = pktAdapter.WriteData(lfs.GetCapabilityAdvertisement())
+		if err != nil {
+			return lfsTransferFail(ctx, "Failed to send capability advertisement: %v", err)
+		}
+		err = pktAdapter.WriteFlush()
+		if err != nil {
+			return lfsTransferFail(ctx, "Failed to flush capability advertisement: %v", err)
+		}
 
 		packets, err := pktAdapter.Read()
 		if err != nil {
 			return lfsTransferFail(ctx, "Failed to read capability response: %v", err)
 		} else if len(packets) != 1 {
-			return lfsTransferFail(ctx, "Unexpected capability response: more than 1 packet received",)
+			return lfsTransferFail(ctx, "Unexpected capability response: more than 1 packet received")
 		}
 
 		quitExpected := false
 		var finalErr error
 		if !lfs.CheckVersionCommand(packets[0]) {
-			pktAdapter.WriteHttpError(400, "Unexpected version received")
+			err = pktAdapter.WriteHTTPError(400, "Unexpected version received")
+			if err != nil {
+				return lfsTransferFail(ctx, "Failed to send version error: %v", err)
+			}
 			return lfsTransferFail(ctx, "Failed to match capability: %q", packets[0])
-		} else {
-			err = pktAdapter.WriteHttpOK()
+		}
+		err = pktAdapter.WriteHTTPOK()
+		if err != nil {
+			return lfsTransferFail(ctx, "Failed to send version acknowledgment: %v", err)
 		}
 
 		for {
 			packets, err = pktAdapter.Read()
 			if err != nil {
-				pktAdapter.WriteHttpError(400, "Failed to read LFS command")
+				statusErr := pktAdapter.WriteHTTPError(400, "Failed to read LFS command")
+				if statusErr != nil {
+					err = errors.Join(err, statusErr)
+				}
 				return lfsTransferFail(ctx, "Failed to read LFS command: %v", err)
 			} else if len(packets) == 0 {
-				pktAdapter.WriteHttpError(400, "Unexpected empty LFS command")
-				return lfsTransferFail(ctx, "Unexpected empty LFS command")
+				statusErr := pktAdapter.WriteHTTPError(400, "Unexpected empty LFS command")
+				if statusErr != nil {
+					err = errors.Join(err, statusErr)
+				}
+				return lfsTransferFail(ctx, "Unexpected empty LFS command: %v", err)
 			}
 
-			command := string(packets[0][:len(packets[0]) - 1])
+			command := string(packets[0][:len(packets[0])-1])
 			if command == "quit" {
-				quitErr := pktAdapter.WriteHttpOK()
+				quitErr := pktAdapter.WriteHTTPOK()
 				if quitErr != nil {
 					if finalErr != nil {
 						finalErr = errors.Join(finalErr, quitErr)
@@ -359,7 +375,7 @@ func runServ(ctx context.Context, c *cli.Command) error {
 			if command == "batch" {
 				_, oidLines, err := lfs.ParseBatchRequest(packets[1:])
 				if err != nil {
-					statusErr := pktAdapter.WriteHttpError(400, fmt.Sprintf("Error parsing batch request: %v", err))
+					statusErr := pktAdapter.WriteHTTPError(400, fmt.Sprintf("Error parsing batch request: %v", err))
 					if statusErr != nil {
 						return lfsTransferFail(ctx, "Failed reporting error during batch request parsing: %v", errors.Join(err, statusErr))
 					}
@@ -371,7 +387,7 @@ func runServ(ctx context.Context, c *cli.Command) error {
 				for _, oidLine := range oidLines {
 					batchLine, err := pktAdapter.NewPktLine(fmt.Appendf(nil, "%s %d download", oidLine.Oid, oidLine.Size))
 					if err != nil {
-						statusErr := pktAdapter.WriteHttpError(400, fmt.Sprintf("Error creating batch response: %v", err))
+						statusErr := pktAdapter.WriteHTTPError(400, fmt.Sprintf("Error creating batch response: %v", err))
 						if statusErr != nil {
 							return lfsTransferFail(ctx, "Failed reporting error during batch response: %v", errors.Join(err, statusErr))
 						}
@@ -388,20 +404,20 @@ func runServ(ctx context.Context, c *cli.Command) error {
 				if err != nil {
 					return lfsTransferFail(ctx, "Error creating status PktLine: %v", err)
 				}
-				if err := pktAdapter.Write2SplitPacket(statusPkt, batchOidLine); err != nil {
+				if err := pktAdapter.WriteSplitPacket(statusPkt, batchOidLine); err != nil {
 					return lfsTransferFail(ctx, "Error sending batch response: %v", err)
 				}
 			} else if strings.HasPrefix(command, "get-object") {
 				_, oid, found := strings.Cut(command, " ")
 				if !found {
-					err := pktAdapter.WriteHttpError(400, fmt.Sprintf("Cannot find oid in get-object request: %q", command))
+					err := pktAdapter.WriteHTTPError(400, fmt.Sprintf("Cannot find oid in get-object request: %q", command))
 					if err != nil {
 						return lfsTransferFail(ctx, "Error error status: %v", err)
 					}
 					quitExpected = true
-					break
+					continue
 				}
-				statusErr := pktAdapter.WriteHttpError(400, fmt.Sprintf("Not implemented: %q", oid))
+				statusErr := pktAdapter.WriteHTTPError(400, fmt.Sprintf("Not implemented: %q", oid))
 				if statusErr != nil {
 					return lfsTransferFail(ctx, "Failed reporting error during get-object parsing: %v", errors.Join(err, statusErr))
 				}
@@ -409,7 +425,7 @@ func runServ(ctx context.Context, c *cli.Command) error {
 				quitExpected = true
 				continue
 			} else {
-				if err := pktAdapter.WriteHttpError(400, fmt.Sprintf("Unrecognized command: %q", command)); err != nil {
+				if err := pktAdapter.WriteHTTPError(400, fmt.Sprintf("Unrecognized command: %q", command)); err != nil {
 					return lfsTransferFail(ctx, "Unrecognized LFS command: %v", err)
 				}
 				quitExpected = true

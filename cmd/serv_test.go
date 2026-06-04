@@ -10,10 +10,11 @@ import (
 
 	"forgejo.org/modules/setting"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"github.com/urfave/cli/v3"
 )
 
-func captureIO(t *testing.T) (cleanup func()(), finish func() (output string), inWrite *os.File) {
+func captureIO(t *testing.T) (cleanup func(), finish func() (output string), inWrite *os.File) {
 	t.Helper()
 
 	inRead, inWrite, err := os.Pipe()
@@ -31,18 +32,18 @@ func captureIO(t *testing.T) (cleanup func()(), finish func() (output string), i
 	os.Stdout = outWrite
 
 	return func() {
-		outWrite.Close()
-		os.Stdout = savedOut
-		inRead.Close()
-		inWrite.Close()
-		os.Stdin = savedIn
-	}, func() (output string) {
-		out, err := io.ReadAll(outRead)
-		if err != nil {
-			t.Errorf("captureIo cannot read stdout pipe: %v", err)
-		}
-		return string(out)
-	}, inWrite
+			outWrite.Close()
+			os.Stdout = savedOut
+			inRead.Close()
+			inWrite.Close()
+			os.Stdin = savedIn
+		}, func() (output string) {
+			out, err := io.ReadAll(outRead)
+			if err != nil {
+				t.Errorf("captureIo cannot read stdout pipe: %v", err)
+			}
+			return string(out)
+		}, inWrite
 }
 
 func TestLfsTransfer_VersionNegotiation(t *testing.T) {
@@ -66,7 +67,7 @@ func TestLfsTransfer_VersionNegotiation(t *testing.T) {
 	app.Before = nil
 	app.ReadArgsFromStdin = false
 	app.ExitErrHandler = func(_ context.Context, _ *cli.Command, err error) {
-		assert.NoError(t, err)
+		require.NoError(t, err)
 	}
 
 	t.Setenv("SSH_ORIGINAL_COMMAND", "git-lfs-transfer user40/repo60.git download")
@@ -83,7 +84,7 @@ func TestLfsTransfer_VersionNegotiation(t *testing.T) {
 
 	err := app.Run(t.Context(), []string{"test-serv", "key-1", "--debug"})
 	out := finish()
-	assert.NoError(t, err)
+	require.NoError(t, err)
 	assert.Equal(t, expected, out)
 }
 
@@ -124,6 +125,6 @@ func TestLfsTransfer_VersionError(t *testing.T) {
 
 	err := app.Run(t.Context(), []string{"test-serv", "key-1", "--debug"})
 	out := finish()
-	assert.Error(t, err)
+	require.Error(t, err)
 	assert.Equal(t, expected, out)
 }
