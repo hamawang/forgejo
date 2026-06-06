@@ -32,7 +32,7 @@ func TestGiteaDownloadRepo(t *testing.T) {
 		gitea_sdk.SetContext(t.Context()),
 		gitea_sdk.SetHTTPClient(NewMigrationHTTPClient()),
 	)
-	require.NoError(t, err, "Clould not create Client")
+	require.NoError(t, err, "Could not create Client")
 	downloader, err := NewGiteaDownloader(t.Context(), giteaClient, server.URL, "gitea/test_repo")
 	if downloader == nil {
 		t.Fatal("NewGitlabDownloader is nil")
@@ -50,6 +50,7 @@ func TestGiteaDownloadRepo(t *testing.T) {
 		OriginalURL:   server.URL + "/gitea/test_repo",
 		DefaultBranch: "master",
 		Website:       "https://codeberg.org/forgejo/forgejo/",
+		AvatarURL:     "",
 	}, repo)
 
 	topics, err := downloader.GetTopics()
