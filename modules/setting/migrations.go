@@ -3,6 +3,8 @@
 
 package setting
 
+import "time"
+
 // Migrations settings
 var Migrations = struct {
 	MaxAttempts        int
@@ -11,6 +13,7 @@ var Migrations = struct {
 	BlockedDomains     string
 	AllowLocalNetworks bool
 	SkipTLSVerify      bool
+	AvatarFetchTimeout time.Duration
 }{
 	MaxAttempts:  3,
 	RetryBackoff: 3,
@@ -25,4 +28,5 @@ func loadMigrationsFrom(rootCfg ConfigProvider) {
 	Migrations.BlockedDomains = sec.Key("BLOCKED_DOMAINS").MustString("")
 	Migrations.AllowLocalNetworks = sec.Key("ALLOW_LOCALNETWORKS").MustBool(false)
 	Migrations.SkipTLSVerify = sec.Key("SKIP_TLS_VERIFY").MustBool(false)
+	Migrations.AvatarFetchTimeout = sec.Key("AVATAR_FETCH_TIMEOUT").MustDuration(60 * time.Second)
 }
