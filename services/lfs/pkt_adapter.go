@@ -2,13 +2,13 @@ package lfs
 
 import (
 	"bufio"
-	"errors"
 	"fmt"
 	"io"
 	"slices"
 	"strconv"
 
 	"forgejo.org/modules/log"
+	"forgejo.org/modules/storage"
 )
 
 type PktLine []byte
@@ -31,18 +31,22 @@ func NewPktAdapter(r io.Reader, w io.Writer) *PktAdapter {
 	return &PktAdapter{r: bufio.NewReader(r), w: bufio.NewWriter(w)}
 }
 
-func (p *PktAdapter) readPacket() ([]byte, int, error) {
+func readPacketLen(r io.Reader) (int64, error) {
 	var pktLenHex [4]byte
-	if byteRead, err := p.r.Read(pktLenHex[:]); err != nil {
-		return nil, 0, err
+	if byteRead, err := r.Read(pktLenHex[:]); err != nil {
+		return 0, err
 	} else if byteRead != 4 {
-		return nil, 0, fmt.Errorf("Cannot read pkt length: must received 4 bytes but only got %d", byteRead)
+		return 0, fmt.Errorf("Cannot read pkt length: must received 4 bytes but only got %d", byteRead)
 	}
 	pktLen, err := strconv.ParseInt(string(pktLenHex[:]), 16, 0)
 	if err != nil {
-		return nil, 0, errors.New("failed to parse packet length")
+		return 0, fmt.Errorf("failed to parse packet length: %q", pktLenHex)
 	}
+	return pktLen, nil
+}
 
+func readPacket(r io.Reader) ([]byte, int, error) {
+	pktLen, err := readPacketLen(r)
 	if pktLen <= 1 {
 		return nil, int(pktLen), nil
 	}
@@ -50,7 +54,7 @@ func (p *PktAdapter) readPacket() ([]byte, int, error) {
 		return nil, int(pktLen), fmt.Errorf("Packet length is too small: %d must be >4", pktLen)
 	}
 
-	pkt, err := io.ReadAll(io.LimitReader(p.r, pktLen-4))
+	pkt, err := io.ReadAll(io.LimitReader(r, pktLen-4))
 	if err != nil {
 		return nil, 0, fmt.Errorf("Failed to read pkt: %s", err)
 	}
@@ -60,7 +64,7 @@ func (p *PktAdapter) readPacket() ([]byte, int, error) {
 func (p *PktAdapter) Read() ([][]byte, error) {
 	var list [][]byte
 	for {
-		pkt, pktLen, err := p.readPacket()
+		pkt, pktLen, err := readPacket(p.r)
 		log.Debug("Received packet of size %d: %s", pktLen, string(pkt))
 		if err != nil {
 			return nil, fmt.Errorf("Failed to read packet: %v", err)
@@ -69,6 +73,7 @@ func (p *PktAdapter) Read() ([][]byte, error) {
 			break
 		} else if pktLen == 1 { // delim pkt
 			list = append(list, nil)
+			break
 		} else {
 			list = append(list, pkt)
 		}
@@ -76,7 +81,19 @@ func (p *PktAdapter) Read() ([][]byte, error) {
 	return list, nil
 }
 
-func (p *PktAdapter) NewPktLine(data []byte) (PktLine, error) {
+// Used for large data like binary-data in LFS put-object/get-object
+func (p *PktAdapter) GetNextPacket() (int64, io.Reader, error) {
+	pktLen, err := readPacketLen(p.r)
+	if err != nil {
+		return pktLen, nil, err
+	}
+	if pktLen == 0 {
+		return pktLen, nil, nil
+	}
+	return pktLen-4, io.LimitReader(p.r, pktLen-4), nil
+}
+
+func NewPktLine(data []byte) (PktLine, error) {
 	if len(data) > MaxPacketLength {
 		return nil, fmt.Errorf("Packet length is too big (%d > %d)", len(data), MaxPacketLength)
 	}
@@ -84,11 +101,11 @@ func (p *PktAdapter) NewPktLine(data []byte) (PktLine, error) {
 }
 
 func (p *PktAdapter) NewStrPktLine(msg string) (PktLine, error) {
-	return p.NewPktLine([]byte(msg + "\n"))
+	return NewPktLine([]byte(msg + "\n"))
 }
 
 func (p *PktAdapter) WriteData(data []byte) error {
-	packet, err := p.NewPktLine(data)
+	packet, err := NewPktLine(data)
 	if err != nil {
 		return err
 	}
@@ -152,7 +169,7 @@ func (p *PktAdapter) WriteSplitPacket(packets ...PktLine) error {
 }
 
 func (p *PktAdapter) WriteHTTPError(status int, msg string) error {
-	statusPkt, err := p.NewPktLine(fmt.Appendf(nil, "status %d\n", status))
+	statusPkt, err := NewPktLine(fmt.Appendf(nil, "status %d\n", status))
 	if err != nil {
 		return err
 	}
@@ -161,4 +178,28 @@ func (p *PktAdapter) WriteHTTPError(status int, msg string) error {
 		return err
 	}
 	return p.WriteSplitPacket(statusPkt, msgPkt)
+}
+
+func (p *PktAdapter) WriteBinaryData(content storage.Object) error {
+	stat, err := content.Stat()
+	if err != nil {
+		return fmt.Errorf("cannot get content stat: %v", err)
+	}
+
+	if err := p.WriteStr("status 200"); err != nil {
+		return fmt.Errorf("error writing OK status pkt-line: %v", err)
+	}
+	if err := p.WriteStr(fmt.Sprintf("size=%d", stat.Size())); err != nil {
+		return fmt.Errorf("error writing arguments: %v", err)
+	}
+	if err := p.WriteDelim(); err != nil {
+		return fmt.Errorf("error writing delim-pkt: %v", err)
+	}
+	if written, err := io.CopyN(p.w, content, stat.Size()); err != nil {
+		log.Error("rrror whilst copying binary data after %d bytes. Error: %v", written, err)
+	}
+	if err := p.WriteFlush(); err != nil {
+		return fmt.Errorf("Error writing flush-pkt: %v", err)
+	}
+	return nil
 }

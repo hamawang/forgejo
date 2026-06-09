@@ -22,7 +22,8 @@ import (
 	asymkey_model "forgejo.org/models/asymkey"
 	git_model "forgejo.org/models/git"
 	"forgejo.org/models/perm"
-	// repo_model "forgejo.org/models/repo"
+	repo_model "forgejo.org/models/repo"
+	user_model "forgejo.org/models/user"
 	"forgejo.org/modules/git"
 	"forgejo.org/modules/json"
 	"forgejo.org/modules/log"
@@ -31,6 +32,7 @@ import (
 	"forgejo.org/modules/process"
 	repo_module "forgejo.org/modules/repository"
 	"forgejo.org/modules/setting"
+	"forgejo.org/modules/storage"
 	"forgejo.org/services/lfs"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -247,7 +249,7 @@ func runServ(ctx context.Context, c *cli.Command) error {
 		return fail(ctx, "Invalid repository path", "Invalid repository path: %v", repoPath)
 	}
 
-	username := rr[0]
+	repoUsername := rr[0]
 	reponame := strings.TrimSuffix(rr[1], ".git")
 
 	// LowerCase and trim the repoPath as that's how they are stored.
@@ -264,13 +266,13 @@ func runServ(ctx context.Context, c *cli.Command) error {
 			return fail(ctx, "Error while trying to create PPROF_DATA_PATH", "Error while trying to create PPROF_DATA_PATH: %v", err)
 		}
 
-		stopCPUProfiler, err := pprof.DumpCPUProfileForUsername(setting.PprofDataPath, username)
+		stopCPUProfiler, err := pprof.DumpCPUProfileForUsername(setting.PprofDataPath, repoUsername)
 		if err != nil {
 			return fail(ctx, "Unable to start CPU profiler", "Unable to start CPU profile: %v", err)
 		}
 		defer func() {
 			stopCPUProfiler()
-			err := pprof.DumpMemProfileForUsername(setting.PprofDataPath, username)
+			err := pprof.DumpMemProfileForUsername(setting.PprofDataPath, repoUsername)
 			if err != nil {
 				_ = fail(ctx, "Unable to dump Mem profile", "Unable to dump Mem Profile: %v", err)
 			}
@@ -293,8 +295,45 @@ func runServ(ctx context.Context, c *cli.Command) error {
 		}
 	}
 
-	// LFS transfer
-	if verb == lfsTransferVerb {
+	results, extra := private.ServCommand(ctx, keyID, repoUsername, reponame, requestedMode, verb, lfsVerb)
+	if extra.HasError() {
+		return fail(ctx, extra.UserMsg, "ServCommand failed: %s", extra.Error)
+	}
+
+	// LFS token authentication
+	if verb == lfsAuthenticateVerb {
+		url := fmt.Sprintf("%s%s/%s.git/info/lfs", setting.AppURL, url.PathEscape(results.OwnerName), url.PathEscape(results.RepoName))
+
+		now := time.Now()
+		claims := lfs.Claims{
+			RegisteredClaims: jwt.RegisteredClaims{
+				ExpiresAt: jwt.NewNumericDate(now.Add(setting.LFS.HTTPAuthExpiry)),
+				NotBefore: jwt.NewNumericDate(now),
+			},
+			RepoID: results.RepoID,
+			Op:     lfsVerb,
+			UserID: results.UserID,
+		}
+
+		// Sign and get the complete encoded token as a string using the secret
+		tokenString, err := setting.LFS.SigningKey.JWT(claims)
+		if err != nil {
+			return fail(ctx, "Failed to sign JWT Token", "Failed to sign JWT token: %v", err)
+		}
+
+		tokenAuthentication := &git_model.LFSTokenResponse{
+			Header: make(map[string]string),
+			Href:   url,
+		}
+		tokenAuthentication.Header["Authorization"] = fmt.Sprintf("Bearer %s", tokenString)
+
+		enc := json.NewEncoder(os.Stdout)
+		err = enc.Encode(tokenAuthentication)
+		if err != nil {
+			return fail(ctx, "Failed to encode LFS json response", "Failed to encode LFS json response: %v", err)
+		}
+		return nil
+	} else if verb == lfsTransferVerb { // LFS transfer
 		if len(words) < 3 {
 			return lfsTransferFail(ctx, "Too few arguments: %v", words)
 		}
@@ -302,12 +341,28 @@ func runServ(ctx context.Context, c *cli.Command) error {
 			return lfsTransferFail(ctx, "Unexpected operation: %v", lfsVerb)
 		}
 
-		// TODO: unable repository fetching -> right now error "Forgejo: Panic: interface conversion: interface is nil, not db.Engined"
-		// _, err := repo_model.GetRepositoryByOwnerAndName(ctx, username, reponame)
-		// if err != nil {
-		// 	log.Debug("Could not find repository: %s/%s - %s", username, reponame, err)
-		// 	return lfsTransferFail(ctx, "You must have pull access: %q", reponame)
-		// }
+		if err := initDB(ctx); err != nil {
+			return lfsTransferFail(ctx, "Cannot initialize database: %v", err)
+		}
+		if !setting.LFS.StartServer {
+			return lfsTransferFail(ctx, "LFS isn't enabled")
+		}
+		if err = storage.InitLFS(); err != nil {
+			return lfsTransferFail(ctx, "Cannot initialize LFS storage: %v", err)
+		}
+
+		user, err := user_model.GetUserByID(ctx, results.UserID)
+		if err != nil {
+			return lfsTransferFail(ctx, "Unable to GetUserById: %v", err)
+		}
+		repository, err := repo_model.GetRepositoryByOwnerAndName(ctx, results.UserName, results.RepoName)
+		if err != nil {
+			log.Debug("Could not find repository: %s/%s - %s", results.UserName, results.RepoName, err)
+			return lfsTransferFail(ctx, "You must have pull access: %q", results.RepoName)
+		}
+		if !lfs.CheckAuthorization(ctx, user, repository, requestedMode) {
+			return lfsTransferFail(ctx, "Not authorized ro access repository")
+		}
 
 		pktAdapter := lfs.NewPktAdapter(os.Stdin, os.Stdout)
 
@@ -357,7 +412,7 @@ func runServ(ctx context.Context, c *cli.Command) error {
 				return lfsTransferFail(ctx, "Unexpected empty LFS command: %v", err)
 			}
 
-			command := string(packets[0][:len(packets[0])-1])
+			command := strings.TrimRight(string(packets[0]), "\n")
 			if command == "quit" {
 				quitErr := pktAdapter.WriteHTTPOK()
 				if quitErr != nil {
@@ -373,7 +428,18 @@ func runServ(ctx context.Context, c *cli.Command) error {
 			}
 
 			if command == "batch" {
-				_, oidLines, err := lfs.ParseBatchRequest(packets[1:])
+				packets, err = pktAdapter.Read()
+				if err != nil {
+					statusErr := pktAdapter.WriteHTTPError(400, "Failed to read LFS command")
+					if statusErr != nil {
+						return lfsTransferFail(ctx, "Failed reporting error during batch request parsing: %v", errors.Join(err, statusErr))
+					}
+					finalErr = err
+					quitExpected = true
+					continue
+				}
+
+				oidLines, err := lfs.ParseBatchRequest(packets)
 				if err != nil {
 					statusErr := pktAdapter.WriteHTTPError(400, fmt.Sprintf("Error parsing batch request: %v", err))
 					if statusErr != nil {
@@ -383,9 +449,10 @@ func runServ(ctx context.Context, c *cli.Command) error {
 					quitExpected = true
 					continue
 				}
+
 				var batchOidLine lfs.PktLine
 				for _, oidLine := range oidLines {
-					batchLine, err := pktAdapter.NewPktLine(fmt.Appendf(nil, "%s %d download", oidLine.Oid, oidLine.Size))
+					batchLine, err := lfs.NewPktLine(fmt.Appendf(nil, "%s %d %s", oidLine.Oid, oidLine.Size, lfsVerb))
 					if err != nil {
 						statusErr := pktAdapter.WriteHTTPError(400, fmt.Sprintf("Error creating batch response: %v", err))
 						if statusErr != nil {
@@ -400,30 +467,142 @@ func runServ(ctx context.Context, c *cli.Command) error {
 				if quitExpected {
 					continue
 				}
-				statusPkt, err := pktAdapter.NewPktLine(fmt.Appendf(nil, "status %d\n", 200))
+				statusPkt, err := lfs.NewPktLine(fmt.Appendf(nil, "status %d\n", 200))
 				if err != nil {
 					return lfsTransferFail(ctx, "Error creating status PktLine: %v", err)
 				}
 				if err := pktAdapter.WriteSplitPacket(statusPkt, batchOidLine); err != nil {
 					return lfsTransferFail(ctx, "Error sending batch response: %v", err)
 				}
-			} else if strings.HasPrefix(command, "get-object") {
+			} else if strings.HasPrefix(command, "put-object") {
 				_, oid, found := strings.Cut(command, " ")
 				if !found {
-					err := pktAdapter.WriteHTTPError(400, fmt.Sprintf("Cannot find oid in get-object request: %q", command))
-					if err != nil {
-						return lfsTransferFail(ctx, "Error error status: %v", err)
+					statusErr := pktAdapter.WriteHTTPError(400, fmt.Sprintf("Cannot find oid in put-object request: %q", command))
+					if statusErr != nil {
+						return lfsTransferFail(ctx, "Failed error reporting for put-object missing oid: %v", statusErr)
 					}
 					quitExpected = true
 					continue
 				}
-				statusErr := pktAdapter.WriteHTTPError(400, fmt.Sprintf("Not implemented: %q", oid))
-				if statusErr != nil {
-					return lfsTransferFail(ctx, "Failed reporting error during get-object parsing: %v", errors.Join(err, statusErr))
+				if len(packets) <= 1 {
+					statusErr := pktAdapter.WriteHTTPError(400, "Put-object request must have more than 1 packets")
+					if statusErr != nil {
+						return lfsTransferFail(ctx, "Failed error reporting for put-object packets count: %v", statusErr)
+					}
+					quitExpected = true
+					continue
 				}
-				finalErr = err
-				quitExpected = true
-				continue
+				args, err := lfs.ParseArguments(packets[1:])
+				if err != nil {
+					statusErr := pktAdapter.WriteHTTPError(400, fmt.Sprintf("Error parsing put-object arguments: %v", err))
+					if statusErr != nil {
+						return lfsTransferFail(ctx, "Failed error reporting for put-object argument parsing: %v", errors.Join(err, statusErr))
+					}
+					finalErr = err
+					quitExpected = true
+					continue
+				}
+				size, ok := args["size"]
+				if !ok {
+					statusErr := pktAdapter.WriteHTTPError(400, fmt.Sprintf("Size argument not found in put-object: %q %q", packets, args))
+					if statusErr != nil {
+						return lfsTransferFail(ctx, "Failed error reporting for put-object missing size argument: %v", statusErr)
+					}
+					quitExpected = true
+					continue
+				}
+
+				status, err := lfs.HandlePutObjectRequest(ctx, oid, size, user, repository, pktAdapter)
+				if err != nil {
+					statusErr := pktAdapter.WriteHTTPError(status, err.Error())
+					if statusErr != nil {
+						return lfsTransferFail(ctx, "Failed error reporting for put-object request handling: %v", errors.Join(err, statusErr))
+					}
+					finalErr = err
+					quitExpected = true
+					continue
+				}
+				if err := pktAdapter.WriteHTTPOK(); err != nil {
+					return lfsTransferFail(ctx, "Error sending OK response to put-object: %v", err)
+				}
+			} else if strings.HasPrefix(command, "verify-object") {
+				_, oid, found := strings.Cut(command, " ")
+				if !found {
+					statusErr := pktAdapter.WriteHTTPError(400, fmt.Sprintf("Cannot find oid in verify-object request: %q", command))
+					if statusErr != nil {
+						return lfsTransferFail(ctx, "Failed error reporting for verify-object missing oid: %v", statusErr)
+					}
+					quitExpected = true
+					continue
+				}
+				if len(packets) <= 1 {
+					statusErr := pktAdapter.WriteHTTPError(400, "Verify-object request must have more than 1 packets")
+					if statusErr != nil {
+						return lfsTransferFail(ctx, "Failed error reporting for verify-object packets count: %v", statusErr)
+					}
+					quitExpected = true
+					continue
+				}
+				args, err := lfs.ParseArguments(packets[1:])
+				if err != nil {
+					statusErr := pktAdapter.WriteHTTPError(400, fmt.Sprintf("Error parsing verify-object arguments: %v", err))
+					if statusErr != nil {
+						return lfsTransferFail(ctx, "Failed error reporting for verify-object argument parsing: %v", errors.Join(err, statusErr))
+					}
+					finalErr = err
+					quitExpected = true
+					continue
+				}
+				size, ok := args["size"]
+				if !ok {
+					statusErr := pktAdapter.WriteHTTPError(400, fmt.Sprintf("Size argument not found in verify-object: %q %q", packets, args))
+					if statusErr != nil {
+						return lfsTransferFail(ctx, "Failed error reporting for verify-object missing size argument: %v", statusErr)
+					}
+					quitExpected = true
+					continue
+				}
+
+				status, err := lfs.VerifyObject(ctx, oid, size)
+				if err != nil {
+					statusErr := pktAdapter.WriteHTTPError(status, err.Error())
+					if statusErr != nil {
+						return lfsTransferFail(ctx, "Failed error reporting for put-object request handling: %v", errors.Join(err, statusErr))
+					}
+					finalErr = err
+					quitExpected = true
+					continue
+				}
+
+				if err := pktAdapter.WriteHTTPOK(); err != nil {
+					return lfsTransferFail(ctx, "Error sending OK response to put-object: %v", err)
+				}
+			} else if strings.HasPrefix(command, "get-object") {
+				_, oid, found := strings.Cut(command, " ")
+				if !found {
+					statusErr := pktAdapter.WriteHTTPError(400, fmt.Sprintf("Cannot find oid in get-object request: %q", command))
+					if statusErr != nil {
+						return lfsTransferFail(ctx, "Error sending error status: %v", statusErr)
+					}
+					quitExpected = true
+					continue
+				}
+
+				statusCode, err := lfs.HandleGetObjectRequest(ctx, oid, repository, pktAdapter)
+				if err != nil {
+					err := pktAdapter.WriteHTTPError(statusCode, err.Error())
+					if err != nil {
+						return lfsTransferFail(ctx, "Error sending error status: %v", err)
+					}
+					quitExpected = true
+					continue
+				}
+				// statusErr := pktAdapter.WriteHTTPError(400, fmt.Sprintf("Not implemented: %q", oid))
+				// if statusErr != nil {
+				// 	return lfsTransferFail(ctx, "Failed reporting error during get-object parsing: %v", errors.Join(err, statusErr))
+				// }
+				// quitExpected = true
+				// continue
 			} else {
 				if err := pktAdapter.WriteHTTPError(400, fmt.Sprintf("Unrecognized command: %q", command)); err != nil {
 					return lfsTransferFail(ctx, "Unrecognized LFS command: %v", err)
@@ -433,46 +612,6 @@ func runServ(ctx context.Context, c *cli.Command) error {
 		}
 		if finalErr != nil {
 			return lfsTransferFail(ctx, "Unexpected error during LFS transfer: %v", err)
-		}
-		return nil
-	}
-
-	results, extra := private.ServCommand(ctx, keyID, username, reponame, requestedMode, verb, lfsVerb)
-	if extra.HasError() {
-		return fail(ctx, extra.UserMsg, "ServCommand failed: %s", extra.Error)
-	}
-
-	// LFS token authentication
-	if verb == lfsAuthenticateVerb {
-		url := fmt.Sprintf("%s%s/%s.git/info/lfs", setting.AppURL, url.PathEscape(results.OwnerName), url.PathEscape(results.RepoName))
-
-		now := time.Now()
-		claims := lfs.Claims{
-			RegisteredClaims: jwt.RegisteredClaims{
-				ExpiresAt: jwt.NewNumericDate(now.Add(setting.LFS.HTTPAuthExpiry)),
-				NotBefore: jwt.NewNumericDate(now),
-			},
-			RepoID: results.RepoID,
-			Op:     lfsVerb,
-			UserID: results.UserID,
-		}
-
-		// Sign and get the complete encoded token as a string using the secret
-		tokenString, err := setting.LFS.SigningKey.JWT(claims)
-		if err != nil {
-			return fail(ctx, "Failed to sign JWT Token", "Failed to sign JWT token: %v", err)
-		}
-
-		tokenAuthentication := &git_model.LFSTokenResponse{
-			Header: make(map[string]string),
-			Href:   url,
-		}
-		tokenAuthentication.Header["Authorization"] = fmt.Sprintf("Bearer %s", tokenString)
-
-		enc := json.NewEncoder(os.Stdout)
-		err = enc.Encode(tokenAuthentication)
-		if err != nil {
-			return fail(ctx, "Failed to encode LFS json response", "Failed to encode LFS json response: %v", err)
 		}
 		return nil
 	}
