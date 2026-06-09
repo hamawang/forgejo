@@ -7,10 +7,10 @@ import (
 )
 
 func TestGetCapability(t *testing.T) {
-	assert.Equal(t, "version=1\n", string(GetCapabilityAdvertisement()))
+	assert.Equal(t, "version=1\n", string(getCapabilityAdvertisement()))
 }
 
 func TestCheckVersionCommand(t *testing.T) {
-	assert.False(t, CheckVersionCommand([]byte("version 2\n")))
-	assert.True(t, CheckVersionCommand([]byte("version 1\n")))
+	assert.False(t, checkVersionCommand([]byte("version 2\n")))
+	assert.True(t, checkVersionCommand([]byte("version 1\n")))
 }
