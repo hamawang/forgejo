@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"strconv"
 	"strings"
 
@@ -159,7 +158,6 @@ func handlePutObjectRequest(
 
 				if written != p.Size {
 					return fmt.Errorf("content size does not match (got %d, expected %d)", written, p.Size)
-					// return lfs_module.ErrSizeMismatch
 				}
 				if hex.EncodeToString(hash.Sum(nil)) != p.Oid {
 					return lfs_module.ErrHashMismatch
@@ -234,7 +232,7 @@ func handleGetObjectRequest(ctx context.Context, oid string, repository *repo_mo
 	return http.StatusOK, nil
 }
 
-func HandleLFSTransfer(ctx context.Context, results *private.ServCommandResults, requestedMode perm.AccessMode, lfsVerb string) error {
+func HandleLFSTransfer(ctx context.Context, results *private.ServCommandResults, pktAdapter *PktAdapter, requestedMode perm.AccessMode, lfsVerb string) error {
 	if !setting.LFS.StartServer {
 		return fmt.Errorf("LFS isn't enabled")
 	}
@@ -246,16 +244,13 @@ func HandleLFSTransfer(ctx context.Context, results *private.ServCommandResults,
 	if err != nil {
 		return fmt.Errorf("Unable to GetUserById: %v", err)
 	}
-	repository, err := repo_model.GetRepositoryByOwnerAndName(ctx, results.UserName, results.RepoName)
+	repository, err := repo_model.GetRepositoryByOwnerAndName(ctx, results.OwnerName, results.RepoName)
 	if err != nil {
-		log.Debug("Could not find repository: %s/%s - %s", results.UserName, results.RepoName, err)
-		return fmt.Errorf("You must have pull access: %q", results.RepoName)
+		return fmt.Errorf("You must have pull access to %s/%s: %v", results.OwnerName, results.RepoName, err)
 	}
 	if !checkAuthorization(ctx, user, repository, requestedMode) {
 		return fmt.Errorf("Not authorized ro access repository")
 	}
-
-	pktAdapter := NewPktAdapter(os.Stdin, os.Stdout)
 
 	err = pktAdapter.WriteData(getCapabilityAdvertisement())
 	if err != nil {
@@ -366,6 +361,15 @@ func HandleLFSTransfer(ctx context.Context, results *private.ServCommandResults,
 				return fmt.Errorf("Error sending batch response: %v", err)
 			}
 		} else if strings.HasPrefix(command, "put-object") {
+			if requestedMode < perm.AccessModeWrite {
+				statusErr := pktAdapter.WriteHTTPError(
+					http.StatusUnauthorized, fmt.Sprintf("Requested mode %s does not allow for put-object command", requestedMode))
+				if statusErr != nil {
+					return fmt.Errorf("Failed error reporting for put-object missing oid: %v", statusErr)
+				}
+				quitExpected = true
+				continue
+			}
 			_, oid, found := strings.Cut(command, " ")
 			if !found {
 				statusErr := pktAdapter.WriteHTTPError(400, fmt.Sprintf("Cannot find oid in put-object request: %q", command))
@@ -417,6 +421,15 @@ func HandleLFSTransfer(ctx context.Context, results *private.ServCommandResults,
 				return fmt.Errorf("Error sending OK response to put-object: %v", err)
 			}
 		} else if strings.HasPrefix(command, "verify-object") {
+			if requestedMode < perm.AccessModeRead {
+				statusErr := pktAdapter.WriteHTTPError(
+					http.StatusUnauthorized, fmt.Sprintf("Requested mode %s does not allow for verify-object command", requestedMode))
+				if statusErr != nil {
+					return fmt.Errorf("Failed error reporting for put-object missing oid: %v", statusErr)
+				}
+				quitExpected = true
+				continue
+			}
 			_, oid, found := strings.Cut(command, " ")
 			if !found {
 				statusErr := pktAdapter.WriteHTTPError(400, fmt.Sprintf("Cannot find oid in verify-object request: %q", command))
@@ -469,6 +482,15 @@ func HandleLFSTransfer(ctx context.Context, results *private.ServCommandResults,
 				return fmt.Errorf("Error sending OK response to put-object: %v", err)
 			}
 		} else if strings.HasPrefix(command, "get-object") {
+			if requestedMode < perm.AccessModeRead {
+				statusErr := pktAdapter.WriteHTTPError(
+					http.StatusUnauthorized, fmt.Sprintf("Requested mode %s does not allow for get-object command", requestedMode))
+				if statusErr != nil {
+					return fmt.Errorf("Failed error reporting for put-object missing oid: %v", statusErr)
+				}
+				quitExpected = true
+				continue
+			}
 			_, oid, found := strings.Cut(command, " ")
 			if !found {
 				statusErr := pktAdapter.WriteHTTPError(400, fmt.Sprintf("Cannot find oid in get-object request: %q", command))

@@ -334,7 +334,8 @@ func runServ(ctx context.Context, c *cli.Command) error {
 		if err := initDB(ctx); err != nil {
 			return lfsTransferFail(ctx, fmt.Sprintf("Cannot initialize database: %v", err))
 		}
-		err = lfs.HandleLFSTransfer(ctx, results, requestedMode, lfsVerb)
+		pktAdapter := lfs.NewPktAdapter(os.Stdin, os.Stdout)
+		err = lfs.HandleLFSTransfer(ctx, results, pktAdapter, requestedMode, lfsVerb)
 		if err != nil {
 			return lfsTransferFail(ctx, err.Error())
 		}
