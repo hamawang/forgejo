@@ -29,7 +29,7 @@ func TestHandleLFSTransfer(t *testing.T) {
 		expected string
 	}{
 		{
-			"Version error",
+			"Version check",
 			strings.Join(
 				[]string{
 					"000eversion 1",
