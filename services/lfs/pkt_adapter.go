@@ -2,12 +2,12 @@ package lfs
 
 import (
 	"bufio"
+	"bytes"
 	"fmt"
 	"io"
 	"slices"
 	"strconv"
 
-	"forgejo.org/modules/log"
 	"forgejo.org/modules/storage"
 )
 
@@ -47,6 +47,9 @@ func readPacketLen(r io.Reader) (int64, error) {
 
 func readPacket(r io.Reader) ([]byte, int, error) {
 	pktLen, err := readPacketLen(r)
+	if err != nil {
+		return nil, 0, fmt.Errorf("Failed to read packet length: %s", err)
+	}
 	if pktLen <= 1 {
 		return nil, int(pktLen), nil
 	}
@@ -65,18 +68,17 @@ func (p *PktAdapter) Read() ([][]byte, error) {
 	var list [][]byte
 	for {
 		pkt, pktLen, err := readPacket(p.r)
-		log.Debug("Received packet of size %d: %s", pktLen, string(pkt))
 		if err != nil {
 			return nil, fmt.Errorf("Failed to read packet: %v", err)
 		}
+
 		if pktLen == 0 { // flush pkt
 			break
 		} else if pktLen == 1 { // delim pkt
 			list = append(list, nil)
 			break
-		} else {
-			list = append(list, pkt)
 		}
+		list = append(list, pkt)
 	}
 	return list, nil
 }
@@ -88,9 +90,9 @@ func (p *PktAdapter) GetNextPacket() (int64, io.Reader, error) {
 		return pktLen, nil, err
 	}
 	if pktLen == 0 {
-		return pktLen, nil, nil
+		return pktLen, bytes.NewReader([]byte("")), nil
 	}
-	return pktLen-4, io.LimitReader(p.r, pktLen-4), nil
+	return pktLen - 4, io.LimitReader(p.r, pktLen-4), nil
 }
 
 func NewPktLine(data []byte) (PktLine, error) {
@@ -113,19 +115,16 @@ func (p *PktAdapter) WriteData(data []byte) error {
 }
 
 func (p *PktAdapter) Write(packet PktLine) error {
-	log.Debug("pkt sending: %q", packet)
 	_, err := p.w.Write(packet)
 	return err
 }
 
 func (p *PktAdapter) WriteDelim() error {
-	log.Debug("pkt sending delimpkt: %q", delimPkt)
 	_, err := p.w.Write(delimPkt)
 	return err
 }
 
 func (p *PktAdapter) WriteFlush() error {
-	log.Debug("pkt sending flushpkt: %q", flushPkt)
 	if _, err := p.w.Write(flushPkt); err != nil {
 		return fmt.Errorf("Error sending flushPkt: %v", err)
 	}
@@ -196,7 +195,7 @@ func (p *PktAdapter) WriteBinaryData(content storage.Object) error {
 		return fmt.Errorf("error writing delim-pkt: %v", err)
 	}
 	if written, err := io.CopyN(p.w, content, stat.Size()); err != nil {
-		log.Error("rrror whilst copying binary data after %d bytes. Error: %v", written, err)
+		return fmt.Errorf("error whilst copying binary data after %d bytes. Error: %v", written, err)
 	}
 	if err := p.WriteFlush(); err != nil {
 		return fmt.Errorf("Error writing flush-pkt: %v", err)

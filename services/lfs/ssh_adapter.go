@@ -64,7 +64,6 @@ func ParseArguments(req [][]byte) (map[string]string, error) {
 	return arguments, nil
 }
 
-
 func ParseBatchRequest(req [][]byte) ([]OidLine, error) {
 	var oidLines []OidLine
 	for _, packet := range req {
@@ -100,8 +99,9 @@ func ParseBatchRequest(req [][]byte) ([]OidLine, error) {
 	return oidLines, nil
 }
 
-func HandlePutObjectRequest(ctx context.Context, oid string, size string, user *user_model.User,
-	repository *repo_model.Repository, a *PktAdapter) (int, error) {
+func HandlePutObjectRequest(
+	ctx context.Context, oid, size string, user *user_model.User, repository *repo_model.Repository, a *PktAdapter,
+) (int, error) {
 	p := lfs_module.Pointer{Oid: oid}
 	var err error
 	if p.Size, err = strconv.ParseInt(size, 10, 64); err != nil {
@@ -150,8 +150,7 @@ func HandlePutObjectRequest(ctx context.Context, oid string, size string, user *
 				hash := sha256.New()
 				written, err := io.Copy(hash, dataReader)
 				if err != nil {
-					log.Error("Error creating hash. Error: %v", err)
-					return err
+					return fmt.Errorf("Error creating hash. Error: %v", err)
 				}
 
 				if written != p.Size {
@@ -162,7 +161,10 @@ func HandlePutObjectRequest(ctx context.Context, oid string, size string, user *
 					return lfs_module.ErrHashMismatch
 				}
 			} else {
-				io.Copy(io.Discard, dataReader) // Discarding data
+				_, err := io.Copy(io.Discard, dataReader) // Discarding data
+				if err != nil {
+					return fmt.Errorf("Error discarding data: %v", err)
+				}
 			}
 		} else if err := contentStore.Put(p, dataReader); err != nil {
 			return err
@@ -171,7 +173,7 @@ func HandlePutObjectRequest(ctx context.Context, oid string, size string, user *
 		if err != nil {
 			return fmt.Errorf("Cannot get closing flush packet: %v", err)
 		}
-		if dataLen != 0{
+		if dataLen != 0 {
 			return errors.New("Unexpected packet after binary data (should be flush)")
 		}
 		_, err := git_model.NewLFSMetaObject(ctx, repository.ID, p)
@@ -188,7 +190,7 @@ func HandlePutObjectRequest(ctx context.Context, oid string, size string, user *
 	return http.StatusOK, nil
 }
 
-func VerifyObject(ctx context.Context, oid string, size string) (int, error) {
+func VerifyObject(ctx context.Context, oid, size string) (int, error) {
 	p := lfs_module.Pointer{Oid: oid}
 	var err error
 	if p.Size, err = strconv.ParseInt(size, 10, 64); err != nil {
@@ -203,7 +205,6 @@ func VerifyObject(ctx context.Context, oid string, size string) (int, error) {
 	}
 	return http.StatusOK, nil
 }
-
 
 func HandleGetObjectRequest(ctx context.Context, oid string, repository *repo_model.Repository, a *PktAdapter) (int, error) {
 	p := lfs_module.Pointer{Oid: oid}
