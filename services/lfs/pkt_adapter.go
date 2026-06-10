@@ -2,7 +2,6 @@ package lfs
 
 import (
 	"bufio"
-	"bytes"
 	"fmt"
 	"io"
 	"slices"
@@ -28,7 +27,7 @@ type PktAdapter struct {
 }
 
 type PktBinaryDataReader struct {
-	r io.Reader
+	r              io.Reader
 	remainingBytes int64
 }
 
@@ -47,7 +46,6 @@ func (r *PktBinaryDataReader) Read(d []byte) (int, error) {
 	r.remainingBytes -= int64(bytes)
 	return bytes, err
 }
-
 
 func readPacketLen(r io.Reader) (int64, error) {
 	var pktLenHex [4]byte
@@ -107,18 +105,6 @@ func (p *PktAdapter) Read() ([][]byte, error) {
 		list = append(list, pkt)
 	}
 	return list, nil
-}
-
-// Used for large data like binary-data in LFS put-object/get-object
-func (p *PktAdapter) GetNextPacket() (int64, io.Reader, error) {
-	pktLen, err := readPacketLen(p.r)
-	if err != nil {
-		return pktLen, nil, err
-	}
-	if pktLen == 0 {
-		return pktLen, bytes.NewReader([]byte("")), nil
-	}
-	return pktLen - 4, io.LimitReader(p.r, pktLen-4), nil
 }
 
 func NewPktLine(data []byte) (PktLine, error) {
@@ -226,17 +212,14 @@ func (p *PktAdapter) WriteBinaryData(content storage.Object) error {
 	}
 	remainingBytes := stat.Size()
 	if remainingBytes > MaxPacketLength {
-		for {
-			if remainingBytes < MaxPacketLength - 4 {
-				break
-			}
+		for remainingBytes >= MaxPacketLength-4 {
 			if err := p.WriteRaw(fmt.Appendf(nil, "%04x", MaxPacketLength)); err != nil {
 				return fmt.Errorf("error writing data size: %04d", MaxPacketLength)
 			}
-			written, err := io.CopyN(p.w, content, MaxPacketLength - 4)
+			written, err := io.CopyN(p.w, content, MaxPacketLength-4)
 			remainingBytes -= written
 			if err != nil {
-				return fmt.Errorf("error whilst copying binary data after %d bytes. Error: %v", stat.Size() - remainingBytes, err)
+				return fmt.Errorf("error whilst copying binary data after %d bytes. Error: %v", stat.Size()-remainingBytes, err)
 			}
 		}
 	}

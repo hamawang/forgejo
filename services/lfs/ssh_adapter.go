@@ -73,8 +73,7 @@ func parseBatchRequest(req [][]byte) ([]OidLine, error) {
 		if packet == nil {
 			break
 		}
-		packetStr := string(packet[:len(packet)-1])
-		values := strings.Split(packetStr, " ")
+		values := strings.Split(strings.TrimRight(string(packet), "\n"), " ")
 		if len(values) < 2 {
 			return oidLines, fmt.Errorf("Error parsing batch request oid %q: expected \"oid size *[key=value]\"", string(packet))
 		}
@@ -113,13 +112,6 @@ func handlePutObjectRequest(
 	if !p.IsValid() {
 		return http.StatusUnprocessableEntity, fmt.Errorf("Attempt to access invalid LFS OID[%s] in %s", p.Oid, repository.Name)
 	}
-
-	// dataLen, dataReader, err := a.GetNextPacket()
-	// if err != nil {
-	// 	return http.StatusInternalServerError, fmt.Errorf("Cannot get next binary packet: %v", err)
-	// } else if dataLen != p.Size {
-	// 	return http.StatusInternalServerError, fmt.Errorf("Data size mistmach: expected %d, got %d", p.Size, dataLen)
-	// }
 
 	binaryReader := a.GetBinaryReader()
 	contentStore := lfs_module.NewContentStore()
