@@ -411,8 +411,10 @@ func TestProjectPermissionsAndConsistency(t *testing.T) {
 			doer := forgery.CreateUser(t, nil)
 			owner := forgery.CreateUser(t, nil)
 			org := forgery.CreateOrganisation(t, owner)
-			team := forgery.CreateTeam(t, org, "projectteam", perm.AccessModeWrite)
-			forgery.CreateTeamMember(t, team, doer)
+			forgery.CreateTeam(t, org, &forgery.CreateTeamOptions{
+				Mode:    perm.AccessModeWrite,
+				Members: []*user_model.User{doer},
+			})
 
 			repo := forgery.CreateRepository(t, org.AsUser(), nil)
 			projectA := forgery.CreateProject(t, org, nil)
@@ -428,8 +430,10 @@ func TestProjectPermissionsAndConsistency(t *testing.T) {
 		t.Run("doer in a team with read permissions", func(t *testing.T) {
 			doer := forgery.CreateUser(t, nil)
 			org := forgery.CreateOrganisation(t, nil)
-			team := forgery.CreateTeam(t, org, "projectteam", perm.AccessModeRead)
-			forgery.CreateTeamMember(t, team, doer)
+			forgery.CreateTeam(t, org, &forgery.CreateTeamOptions{
+				Mode:    perm.AccessModeRead,
+				Members: []*user_model.User{doer},
+			})
 
 			repo := forgery.CreateRepository(t, org.AsUser(), nil)
 			project := forgery.CreateProject(t, org, nil)
