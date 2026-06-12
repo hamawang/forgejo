@@ -176,10 +176,10 @@ func TestProjectPermissionsAndConsistency(t *testing.T) {
 
 	ctx := t.Context()
 
-	newTestIssue := func(t *testing.T, session *TestSession, owner *user_model.User, repo *repo_model.Repository, project *project_model.Project, expectedStatus int) *httptest.ResponseRecorder {
+	newTestIssue := func(t *testing.T, session *TestSession, repo *repo_model.Repository, project *project_model.Project, expectedStatus int) *httptest.ResponseRecorder {
 		t.Helper()
 
-		req := NewRequest(t, "GET", path.Join(owner.Name, repo.Name, "issues", "new"))
+		req := NewRequest(t, "GET", path.Join(repo.FullName(), "issues", "new"))
 		resp := session.MakeRequest(t, req, http.StatusOK)
 
 		htmlDoc := NewHTMLParser(t, resp.Body)
@@ -198,10 +198,10 @@ func TestProjectPermissionsAndConsistency(t *testing.T) {
 		return session.MakeRequest(t, req, expectedStatus)
 	}
 
-	newTestIssueSuccess := func(t *testing.T, session *TestSession, owner *user_model.User, repo *repo_model.Repository, project *project_model.Project) *issues_model.Issue {
+	newTestIssueSuccess := func(t *testing.T, session *TestSession, repo *repo_model.Repository, project *project_model.Project) *issues_model.Issue {
 		t.Helper()
 
-		resp := newTestIssue(t, session, owner, repo, project, http.StatusOK)
+		resp := newTestIssue(t, session, repo, project, http.StatusOK)
 
 		issueURL := test.RedirectURL(resp)
 
@@ -221,10 +221,10 @@ func TestProjectPermissionsAndConsistency(t *testing.T) {
 		return issue
 	}
 
-	updateIssueProject := func(t *testing.T, session *TestSession, owner *user_model.User, repo *repo_model.Repository, project *project_model.Project, issue *issues_model.Issue, expectedStatus int) {
+	updateIssueProject := func(t *testing.T, session *TestSession, repo *repo_model.Repository, project *project_model.Project, issue *issues_model.Issue, expectedStatus int) {
 		t.Helper()
 
-		req := NewRequestWithValues(t, "POST", path.Join(owner.Name, repo.Name, "issues", "projects"), map[string]string{
+		req := NewRequestWithValues(t, "POST", path.Join(repo.FullName(), "issues", "projects"), map[string]string{
 			"issue_ids": strconv.FormatInt(issue.ID, 10),
 			"id":        strconv.FormatInt(project.ID, 10),
 		})
@@ -238,10 +238,10 @@ func TestProjectPermissionsAndConsistency(t *testing.T) {
 		}
 	}
 
-	clearIssueProject := func(t *testing.T, session *TestSession, owner *user_model.User, repo *repo_model.Repository, issue *issues_model.Issue) {
+	clearIssueProject := func(t *testing.T, session *TestSession, repo *repo_model.Repository, issue *issues_model.Issue) {
 		t.Helper()
 
-		req := NewRequestWithValues(t, "POST", path.Join(owner.Name, repo.Name, "issues", "projects"), map[string]string{
+		req := NewRequestWithValues(t, "POST", path.Join(repo.FullName(), "issues", "projects"), map[string]string{
 			"issue_ids": strconv.FormatInt(issue.ID, 10),
 		})
 		session.MakeRequest(t, req, http.StatusOK)
@@ -258,10 +258,10 @@ func TestProjectPermissionsAndConsistency(t *testing.T) {
 			repo := forgery.CreateRepository(t, owner, nil)
 			invalidProject := &project_model.Project{ID: 4234243}
 			session := loginUser(t, doer.Name)
-			newTestIssue(t, session, owner, repo, invalidProject, http.StatusNotFound)
-			issue := newTestIssueSuccess(t, session, owner, repo, nil)
+			newTestIssue(t, session, repo, invalidProject, http.StatusNotFound)
+			issue := newTestIssueSuccess(t, session, repo, nil)
 
-			updateIssueProject(t, session, owner, repo, invalidProject, issue, http.StatusNotFound)
+			updateIssueProject(t, session, repo, invalidProject, issue, http.StatusNotFound)
 		})
 
 		t.Run("is a valid repository project", func(t *testing.T) {
@@ -271,11 +271,11 @@ func TestProjectPermissionsAndConsistency(t *testing.T) {
 			repo := forgery.CreateRepository(t, owner, nil)
 			projectA := forgery.CreateProject(t, repo, nil)
 			session := loginUser(t, doer.Name)
-			issue := newTestIssueSuccess(t, session, owner, repo, projectA)
+			issue := newTestIssueSuccess(t, session, repo, projectA)
 
 			projectB := forgery.CreateProject(t, repo, nil)
-			updateIssueProject(t, session, owner, repo, projectB, issue, http.StatusOK)
-			clearIssueProject(t, session, owner, repo, issue)
+			updateIssueProject(t, session, repo, projectB, issue, http.StatusOK)
+			clearIssueProject(t, session, repo, issue)
 		})
 
 		t.Run("is invalid because it is a repository project that belongs to a different repository", func(t *testing.T) {
@@ -286,10 +286,10 @@ func TestProjectPermissionsAndConsistency(t *testing.T) {
 			otherRepo := forgery.CreateRepository(t, owner, nil)
 			projectFromOtherRepo := forgery.CreateProject(t, otherRepo, nil)
 			session := loginUser(t, doer.Name)
-			newTestIssue(t, session, owner, repo, projectFromOtherRepo, http.StatusNotFound)
-			issue := newTestIssueSuccess(t, session, owner, repo, nil)
+			newTestIssue(t, session, repo, projectFromOtherRepo, http.StatusNotFound)
+			issue := newTestIssueSuccess(t, session, repo, nil)
 
-			updateIssueProject(t, session, owner, repo, projectFromOtherRepo, issue, http.StatusNotFound)
+			updateIssueProject(t, session, repo, projectFromOtherRepo, issue, http.StatusNotFound)
 		})
 
 		t.Run("is a valid owner project", func(t *testing.T) {
@@ -300,11 +300,11 @@ func TestProjectPermissionsAndConsistency(t *testing.T) {
 			projectA := forgery.CreateProject(t, user, nil)
 			forgery.DisableRepoUnits(t, repo, unit_model.TypeProjects)
 			session := loginUser(t, doer.Name)
-			issue := newTestIssueSuccess(t, session, user, repo, projectA)
+			issue := newTestIssueSuccess(t, session, repo, projectA)
 
 			projectB := forgery.CreateProject(t, user, nil)
-			updateIssueProject(t, session, user, repo, projectB, issue, http.StatusOK)
-			clearIssueProject(t, session, user, repo, issue)
+			updateIssueProject(t, session, repo, projectB, issue, http.StatusOK)
+			clearIssueProject(t, session, repo, issue)
 		})
 
 		t.Run("is invalid because it is an owner project that belongs to a different owner", func(t *testing.T) {
@@ -315,10 +315,10 @@ func TestProjectPermissionsAndConsistency(t *testing.T) {
 			otherUser := forgery.CreateUser(t, nil)
 			projectFromOtherUser := forgery.CreateProject(t, otherUser, nil)
 			session := loginUser(t, doer.Name)
-			newTestIssue(t, session, user, repo, projectFromOtherUser, http.StatusNotFound)
-			issue := newTestIssueSuccess(t, session, user, repo, nil)
+			newTestIssue(t, session, repo, projectFromOtherUser, http.StatusNotFound)
+			issue := newTestIssueSuccess(t, session, repo, nil)
 
-			updateIssueProject(t, session, user, repo, projectFromOtherUser, issue, http.StatusNotFound)
+			updateIssueProject(t, session, repo, projectFromOtherUser, issue, http.StatusNotFound)
 		})
 	})
 
@@ -333,11 +333,11 @@ func TestProjectPermissionsAndConsistency(t *testing.T) {
 			repo := forgery.CreateRepository(t, owner, nil)
 			projectA := forgery.CreateProject(t, repo, nil)
 			session := loginUser(t, doer.Name)
-			issue := newTestIssueSuccess(t, session, owner, repo, projectA)
+			issue := newTestIssueSuccess(t, session, repo, projectA)
 
 			projectB := forgery.CreateProject(t, repo, nil)
-			updateIssueProject(t, session, owner, repo, projectB, issue, http.StatusOK)
-			clearIssueProject(t, session, owner, repo, issue)
+			updateIssueProject(t, session, repo, projectB, issue, http.StatusOK)
+			clearIssueProject(t, session, repo, issue)
 		})
 
 		t.Run("doer is owner but the projects unit is disabled", func(t *testing.T) {
@@ -349,10 +349,10 @@ func TestProjectPermissionsAndConsistency(t *testing.T) {
 			forgery.DisableRepoUnits(t, repo, unit_model.TypeProjects)
 
 			session := loginUser(t, doer.Name)
-			newTestIssue(t, session, owner, repo, project, http.StatusNotFound)
-			issue := newTestIssueSuccess(t, session, owner, repo, nil)
+			newTestIssue(t, session, repo, project, http.StatusNotFound)
+			issue := newTestIssueSuccess(t, session, repo, nil)
 
-			updateIssueProject(t, session, owner, repo, project, issue, http.StatusNotFound)
+			updateIssueProject(t, session, repo, project, issue, http.StatusNotFound)
 		})
 
 		t.Run("doer is collaborator with write permissions", func(t *testing.T) {
@@ -364,11 +364,11 @@ func TestProjectPermissionsAndConsistency(t *testing.T) {
 
 			projectA := forgery.CreateProject(t, repo, nil)
 			session := loginUser(t, doer.Name)
-			issue := newTestIssueSuccess(t, session, user, repo, projectA)
+			issue := newTestIssueSuccess(t, session, repo, projectA)
 
 			projectB := forgery.CreateProject(t, repo, nil)
-			updateIssueProject(t, session, user, repo, projectB, issue, http.StatusOK)
-			clearIssueProject(t, session, user, repo, issue)
+			updateIssueProject(t, session, repo, projectB, issue, http.StatusOK)
+			clearIssueProject(t, session, repo, issue)
 		})
 
 		t.Run("doer is collaborator with read permissions", func(t *testing.T) {
@@ -380,10 +380,10 @@ func TestProjectPermissionsAndConsistency(t *testing.T) {
 
 			project := forgery.CreateProject(t, repo, nil)
 			session := loginUser(t, doer.Name)
-			newTestIssue(t, session, user, repo, project, http.StatusForbidden)
-			issue := newTestIssueSuccess(t, session, user, repo, nil)
+			newTestIssue(t, session, repo, project, http.StatusForbidden)
+			issue := newTestIssueSuccess(t, session, repo, nil)
 
-			updateIssueProject(t, session, user, repo, project, issue, http.StatusNotFound)
+			updateIssueProject(t, session, repo, project, issue, http.StatusNotFound)
 		})
 	})
 
@@ -400,11 +400,11 @@ func TestProjectPermissionsAndConsistency(t *testing.T) {
 			projectA := forgery.CreateProject(t, org, nil)
 			forgery.DisableRepoUnits(t, repo, unit_model.TypeProjects)
 			session := loginUser(t, doer.Name)
-			issue := newTestIssueSuccess(t, session, org.AsUser(), repo, projectA)
+			issue := newTestIssueSuccess(t, session, repo, projectA)
 
 			projectB := forgery.CreateProject(t, org, nil)
-			updateIssueProject(t, session, org.AsUser(), repo, projectB, issue, http.StatusOK)
-			clearIssueProject(t, session, org.AsUser(), repo, issue)
+			updateIssueProject(t, session, repo, projectB, issue, http.StatusOK)
+			clearIssueProject(t, session, repo, issue)
 		})
 
 		t.Run("doer in team with write permissions", func(t *testing.T) {
@@ -418,11 +418,11 @@ func TestProjectPermissionsAndConsistency(t *testing.T) {
 			projectA := forgery.CreateProject(t, org, nil)
 			forgery.DisableRepoUnits(t, repo, unit_model.TypeProjects)
 			session := loginUser(t, doer.Name)
-			issue := newTestIssueSuccess(t, session, org.AsUser(), repo, projectA)
+			issue := newTestIssueSuccess(t, session, repo, projectA)
 
 			projectB := forgery.CreateProject(t, org, nil)
-			updateIssueProject(t, session, org.AsUser(), repo, projectB, issue, http.StatusOK)
-			clearIssueProject(t, session, org.AsUser(), repo, issue)
+			updateIssueProject(t, session, repo, projectB, issue, http.StatusOK)
+			clearIssueProject(t, session, repo, issue)
 		})
 
 		t.Run("doer in a team with read permissions", func(t *testing.T) {
@@ -435,10 +435,10 @@ func TestProjectPermissionsAndConsistency(t *testing.T) {
 			project := forgery.CreateProject(t, org, nil)
 			forgery.DisableRepoUnits(t, repo, unit_model.TypeProjects)
 			session := loginUser(t, doer.Name)
-			newTestIssue(t, session, org.AsUser(), repo, project, http.StatusForbidden)
-			issue := newTestIssueSuccess(t, session, org.AsUser(), repo, nil)
+			newTestIssue(t, session, repo, project, http.StatusForbidden)
+			issue := newTestIssueSuccess(t, session, repo, nil)
 
-			updateIssueProject(t, session, org.AsUser(), repo, project, issue, http.StatusNotFound)
+			updateIssueProject(t, session, repo, project, issue, http.StatusNotFound)
 		})
 
 		t.Run("doer not in any team", func(t *testing.T) {
@@ -449,10 +449,10 @@ func TestProjectPermissionsAndConsistency(t *testing.T) {
 			project := forgery.CreateProject(t, org, nil)
 			forgery.DisableRepoUnits(t, repo, unit_model.TypeProjects)
 			session := loginUser(t, doer.Name)
-			newTestIssue(t, session, org.AsUser(), repo, project, http.StatusForbidden)
-			issue := newTestIssueSuccess(t, session, org.AsUser(), repo, nil)
+			newTestIssue(t, session, repo, project, http.StatusForbidden)
+			issue := newTestIssueSuccess(t, session, repo, nil)
 
-			updateIssueProject(t, session, org.AsUser(), repo, project, issue, http.StatusNotFound)
+			updateIssueProject(t, session, repo, project, issue, http.StatusNotFound)
 		})
 	})
 
@@ -468,11 +468,11 @@ func TestProjectPermissionsAndConsistency(t *testing.T) {
 			projectA := forgery.CreateProject(t, user, nil)
 			forgery.DisableRepoUnits(t, repo, unit_model.TypeProjects)
 			session := loginUser(t, doer.Name)
-			issue := newTestIssueSuccess(t, session, user, repo, projectA)
+			issue := newTestIssueSuccess(t, session, repo, projectA)
 
 			projectB := forgery.CreateProject(t, user, nil)
-			updateIssueProject(t, session, user, repo, projectB, issue, http.StatusOK)
-			clearIssueProject(t, session, user, repo, issue)
+			updateIssueProject(t, session, repo, projectB, issue, http.StatusOK)
+			clearIssueProject(t, session, repo, issue)
 		})
 
 		t.Run("doer is collaborator with write permissions", func(t *testing.T) {
@@ -485,11 +485,11 @@ func TestProjectPermissionsAndConsistency(t *testing.T) {
 			projectA := forgery.CreateProject(t, user, nil)
 			forgery.DisableRepoUnits(t, repo, unit_model.TypeProjects)
 			session := loginUser(t, doer.Name)
-			issue := newTestIssueSuccess(t, session, user, repo, projectA)
+			issue := newTestIssueSuccess(t, session, repo, projectA)
 
 			projectB := forgery.CreateProject(t, user, nil)
-			updateIssueProject(t, session, user, repo, projectB, issue, http.StatusOK)
-			clearIssueProject(t, session, user, repo, issue)
+			updateIssueProject(t, session, repo, projectB, issue, http.StatusOK)
+			clearIssueProject(t, session, repo, issue)
 		})
 
 		t.Run("doer is collaborator with read permissions", func(t *testing.T) {
@@ -502,10 +502,10 @@ func TestProjectPermissionsAndConsistency(t *testing.T) {
 			project := forgery.CreateProject(t, user, nil)
 			forgery.DisableRepoUnits(t, repo, unit_model.TypeProjects)
 			session := loginUser(t, doer.Name)
-			newTestIssue(t, session, user, repo, project, http.StatusForbidden)
-			issue := newTestIssueSuccess(t, session, user, repo, nil)
+			newTestIssue(t, session, repo, project, http.StatusForbidden)
+			issue := newTestIssueSuccess(t, session, repo, nil)
 
-			updateIssueProject(t, session, user, repo, project, issue, http.StatusNotFound)
+			updateIssueProject(t, session, repo, project, issue, http.StatusNotFound)
 		})
 
 		t.Run("doer is not a collaborator or owner", func(t *testing.T) {
@@ -516,10 +516,10 @@ func TestProjectPermissionsAndConsistency(t *testing.T) {
 			project := forgery.CreateProject(t, user, nil)
 			forgery.DisableRepoUnits(t, repo, unit_model.TypeProjects)
 			session := loginUser(t, doer.Name)
-			newTestIssue(t, session, user, repo, project, http.StatusForbidden)
-			issue := newTestIssueSuccess(t, session, user, repo, nil)
+			newTestIssue(t, session, repo, project, http.StatusForbidden)
+			issue := newTestIssueSuccess(t, session, repo, nil)
 
-			updateIssueProject(t, session, user, repo, project, issue, http.StatusNotFound)
+			updateIssueProject(t, session, repo, project, issue, http.StatusNotFound)
 		})
 	})
 }
