@@ -221,11 +221,6 @@ func TestProjectPermissionsAndConsistency(t *testing.T) {
 		return issue
 	}
 
-	newTestIssueFailure := func(t *testing.T, session *TestSession, owner *user_model.User, repo *repo_model.Repository, project *project_model.Project, expectedStatus int) {
-		t.Helper()
-		newTestIssue(t, session, owner, repo, project, expectedStatus)
-	}
-
 	updateIssueProject := func(t *testing.T, session *TestSession, owner *user_model.User, repo *repo_model.Repository, project *project_model.Project, issue *issues_model.Issue, expectedStatus int) {
 		t.Helper()
 
@@ -263,7 +258,7 @@ func TestProjectPermissionsAndConsistency(t *testing.T) {
 			repo := forgery.CreateRepository(t, owner, nil)
 			invalidProject := &project_model.Project{ID: 4234243}
 			session := loginUser(t, doer.Name)
-			newTestIssueFailure(t, session, owner, repo, invalidProject, http.StatusNotFound)
+			newTestIssue(t, session, owner, repo, invalidProject, http.StatusNotFound)
 			issue := newTestIssueSuccess(t, session, owner, repo, nil)
 
 			updateIssueProject(t, session, owner, repo, invalidProject, issue, http.StatusNotFound)
@@ -291,7 +286,7 @@ func TestProjectPermissionsAndConsistency(t *testing.T) {
 			otherRepo := forgery.CreateRepository(t, owner, nil)
 			projectFromOtherRepo := forgery.CreateProject(t, otherRepo, nil)
 			session := loginUser(t, doer.Name)
-			newTestIssueFailure(t, session, owner, repo, projectFromOtherRepo, http.StatusNotFound)
+			newTestIssue(t, session, owner, repo, projectFromOtherRepo, http.StatusNotFound)
 			issue := newTestIssueSuccess(t, session, owner, repo, nil)
 
 			updateIssueProject(t, session, owner, repo, projectFromOtherRepo, issue, http.StatusNotFound)
@@ -320,7 +315,7 @@ func TestProjectPermissionsAndConsistency(t *testing.T) {
 			otherUser := forgery.CreateUser(t, nil)
 			projectFromOtherUser := forgery.CreateProject(t, otherUser, nil)
 			session := loginUser(t, doer.Name)
-			newTestIssueFailure(t, session, user, repo, projectFromOtherUser, http.StatusNotFound)
+			newTestIssue(t, session, user, repo, projectFromOtherUser, http.StatusNotFound)
 			issue := newTestIssueSuccess(t, session, user, repo, nil)
 
 			updateIssueProject(t, session, user, repo, projectFromOtherUser, issue, http.StatusNotFound)
@@ -354,7 +349,7 @@ func TestProjectPermissionsAndConsistency(t *testing.T) {
 			forgery.DisableRepoUnits(t, repo, unit_model.TypeProjects)
 
 			session := loginUser(t, doer.Name)
-			newTestIssueFailure(t, session, owner, repo, project, http.StatusNotFound)
+			newTestIssue(t, session, owner, repo, project, http.StatusNotFound)
 			issue := newTestIssueSuccess(t, session, owner, repo, nil)
 
 			updateIssueProject(t, session, owner, repo, project, issue, http.StatusNotFound)
@@ -385,7 +380,7 @@ func TestProjectPermissionsAndConsistency(t *testing.T) {
 
 			project := forgery.CreateProject(t, repo, nil)
 			session := loginUser(t, doer.Name)
-			newTestIssueFailure(t, session, user, repo, project, http.StatusForbidden)
+			newTestIssue(t, session, user, repo, project, http.StatusForbidden)
 			issue := newTestIssueSuccess(t, session, user, repo, nil)
 
 			updateIssueProject(t, session, user, repo, project, issue, http.StatusNotFound)
@@ -440,7 +435,7 @@ func TestProjectPermissionsAndConsistency(t *testing.T) {
 			project := forgery.CreateProject(t, org, nil)
 			forgery.DisableRepoUnits(t, repo, unit_model.TypeProjects)
 			session := loginUser(t, doer.Name)
-			newTestIssueFailure(t, session, org.AsUser(), repo, project, http.StatusForbidden)
+			newTestIssue(t, session, org.AsUser(), repo, project, http.StatusForbidden)
 			issue := newTestIssueSuccess(t, session, org.AsUser(), repo, nil)
 
 			updateIssueProject(t, session, org.AsUser(), repo, project, issue, http.StatusNotFound)
@@ -454,7 +449,7 @@ func TestProjectPermissionsAndConsistency(t *testing.T) {
 			project := forgery.CreateProject(t, org, nil)
 			forgery.DisableRepoUnits(t, repo, unit_model.TypeProjects)
 			session := loginUser(t, doer.Name)
-			newTestIssueFailure(t, session, org.AsUser(), repo, project, http.StatusForbidden)
+			newTestIssue(t, session, org.AsUser(), repo, project, http.StatusForbidden)
 			issue := newTestIssueSuccess(t, session, org.AsUser(), repo, nil)
 
 			updateIssueProject(t, session, org.AsUser(), repo, project, issue, http.StatusNotFound)
@@ -507,7 +502,7 @@ func TestProjectPermissionsAndConsistency(t *testing.T) {
 			project := forgery.CreateProject(t, user, nil)
 			forgery.DisableRepoUnits(t, repo, unit_model.TypeProjects)
 			session := loginUser(t, doer.Name)
-			newTestIssueFailure(t, session, user, repo, project, http.StatusForbidden)
+			newTestIssue(t, session, user, repo, project, http.StatusForbidden)
 			issue := newTestIssueSuccess(t, session, user, repo, nil)
 
 			updateIssueProject(t, session, user, repo, project, issue, http.StatusNotFound)
@@ -521,7 +516,7 @@ func TestProjectPermissionsAndConsistency(t *testing.T) {
 			project := forgery.CreateProject(t, user, nil)
 			forgery.DisableRepoUnits(t, repo, unit_model.TypeProjects)
 			session := loginUser(t, doer.Name)
-			newTestIssueFailure(t, session, user, repo, project, http.StatusForbidden)
+			newTestIssue(t, session, user, repo, project, http.StatusForbidden)
 			issue := newTestIssueSuccess(t, session, user, repo, nil)
 
 			updateIssueProject(t, session, user, repo, project, issue, http.StatusNotFound)
