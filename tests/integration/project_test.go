@@ -363,8 +363,9 @@ func TestProjectPermissionsAndConsistency(t *testing.T) {
 		t.Run("doer is collaborator with write permissions", func(t *testing.T) {
 			doer := forgery.CreateUser(t, nil)
 			user := forgery.CreateUser(t, nil)
-			repo := forgery.CreateRepository(t, user, nil)
-			forgery.AddCollaborator(t, repo, doer, perm.AccessModeWrite)
+			repo := forgery.CreateRepository(t, user, &forgery.CreateRepositoryOptions{
+				Collaborators: map[*user_model.User]perm.AccessMode{doer: perm.AccessModeWrite},
+			})
 
 			projectA := forgery.CreateProject(t, repo, nil)
 			session := loginUser(t, doer.Name)
@@ -378,8 +379,9 @@ func TestProjectPermissionsAndConsistency(t *testing.T) {
 		t.Run("doer is collaborator with read permissions", func(t *testing.T) {
 			doer := forgery.CreateUser(t, nil)
 			user := forgery.CreateUser(t, nil)
-			repo := forgery.CreateRepository(t, user, nil)
-			forgery.AddCollaborator(t, repo, doer, perm.AccessModeRead)
+			repo := forgery.CreateRepository(t, user, &forgery.CreateRepositoryOptions{
+				Collaborators: map[*user_model.User]perm.AccessMode{doer: perm.AccessModeRead},
+			})
 
 			project := forgery.CreateProject(t, repo, nil)
 			session := loginUser(t, doer.Name)
@@ -481,8 +483,9 @@ func TestProjectPermissionsAndConsistency(t *testing.T) {
 		t.Run("doer is collaborator with write permissions", func(t *testing.T) {
 			doer := forgery.CreateUser(t, nil)
 			user := forgery.CreateUser(t, nil)
-			repo := forgery.CreateRepository(t, user, nil)
-			forgery.AddCollaborator(t, repo, doer, perm.AccessModeWrite)
+			repo := forgery.CreateRepository(t, user, &forgery.CreateRepositoryOptions{
+				Collaborators: map[*user_model.User]perm.AccessMode{doer: perm.AccessModeWrite},
+			})
 
 			projectA := forgery.CreateProject(t, user, nil)
 			forgery.DisableRepoUnits(t, repo, unit_model.TypeProjects)
@@ -497,8 +500,9 @@ func TestProjectPermissionsAndConsistency(t *testing.T) {
 		t.Run("doer is collaborator with read permissions", func(t *testing.T) {
 			doer := forgery.CreateUser(t, nil)
 			user := forgery.CreateUser(t, nil)
-			repo := forgery.CreateRepository(t, user, nil)
-			forgery.AddCollaborator(t, repo, doer, perm.AccessModeRead)
+			repo := forgery.CreateRepository(t, user, &forgery.CreateRepositoryOptions{
+				Collaborators: map[*user_model.User]perm.AccessMode{doer: perm.AccessModeRead},
+			})
 
 			project := forgery.CreateProject(t, user, nil)
 			forgery.DisableRepoUnits(t, repo, unit_model.TypeProjects)
