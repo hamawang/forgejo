@@ -150,6 +150,22 @@ describe('ActionJobStep', () => {
       expect(container.children.length).toBe(3);
     });
 
+    test('renders clickable URLs in appended log messages', () => {
+      const wrapper = createWrapper();
+      const logLines = [
+        {index: 1, timestamp: 1765163618, message: 'See https://example.com/build'},
+      ];
+
+      wrapper.vm.appendLogs(logLines, 1765163618);
+
+      const logMessage = wrapper.get('.log-msg');
+      const link = logMessage.get('a');
+      expect(link.attributes('href')).toEqual('https://example.com/build');
+      expect(link.attributes('target')).toEqual('_blank');
+      expect(link.attributes('rel')).toEqual('noopener noreferrer nofollow');
+      expect(logMessage.text()).toEqual('See https://example.com/build');
+    });
+
     test('if ANSI renders empty line, skip line & line number', async () => {
       const wrapper = createWrapper({
         expanded: true,

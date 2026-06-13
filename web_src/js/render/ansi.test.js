@@ -1,4 +1,4 @@
-import {renderAnsi} from './ansi.js';
+import {renderAnsi, renderAnsiWithLinks} from './ansi.js';
 
 test('renderAnsi', () => {
   expect(renderAnsi('abc')).toEqual('abc');
@@ -26,4 +26,51 @@ test('renderAnsi', () => {
   expect(renderAnsi('\x1b]9;4;3\x07waiting...\x1b]9;4;3\x07')).toEqual('waiting...');
   expect(renderAnsi('\x1b]9;12\x07')).toEqual('');
   expect(renderAnsi('\x1b]9;4;1;25\x07\x1bMcompiling main.zig')).toEqual('compiling main.zig');
+});
+
+function renderLinked(line) {
+  const div = document.createElement('div');
+  div.innerHTML = renderAnsiWithLinks(line);
+  return div;
+}
+
+test('renderAnsiWithLinks', () => {
+  // An http(s) URL becomes a link that keeps the query string and fragment and carries safe link attributes.
+  let div = renderLinked('See https://example.com/path?x=1#frag');
+  let link = div.querySelector('a');
+  expect(link.getAttribute('href')).toEqual('https://example.com/path?x=1#frag');
+  expect(link.textContent).toEqual('https://example.com/path?x=1#frag');
+  expect(link.getAttribute('target')).toEqual('_blank');
+  expect(link.getAttribute('rel')).toEqual('noopener noreferrer nofollow');
+  expect(div.textContent).toEqual('See https://example.com/path?x=1#frag');
+  expect(renderLinked('See http://example.com').querySelector('a').getAttribute('href')).toEqual('http://example.com');
+
+  // Multiple URLs on one line are all linked.
+  div = renderLinked('See https://example.com/a and http://example.test/b');
+  expect(Array.from(div.querySelectorAll('a'), (a) => a.getAttribute('href'))).toEqual(['https://example.com/a', 'http://example.test/b']);
+
+  // Trailing punctuation stays as plain text outside the href.
+  div = renderLinked('See https://example.com/path).,;:!? now');
+  expect(div.querySelector('a').getAttribute('href')).toEqual('https://example.com/path');
+  expect(div.textContent).toEqual('See https://example.com/path).,;:!? now');
+
+  // A balanced closing bracket is kept as part of the URL.
+  expect(renderLinked('See https://example.com/foo_(bar) end').querySelector('a').getAttribute('href')).toEqual('https://example.com/foo_(bar)');
+
+  // HTML in the log message stays escaped, so a URL next to it is not turned into live markup.
+  div = renderLinked('<script>https://example.com</script>');
+  expect(div.querySelector('script')).toBeNull();
+  expect(div.innerHTML).toContain('&lt;script&gt;');
+  expect(div.querySelector('a').getAttribute('href')).toEqual('https://example.com');
+  expect(div.textContent).toEqual('<script>https://example.com</script>');
+
+  // ANSI color spans around a URL are preserved.
+  link = renderLinked('\x1b[31mhttps://example.com/path\x1b[0m').querySelector('span.ansi-red-fg a');
+  expect(link.getAttribute('href')).toEqual('https://example.com/path');
+
+  // Non-http(s) schemes and scheme-less text are left untouched.
+  const plain = 'www.example.com ftp://example.com mailto:test@example.com /relative';
+  div = renderLinked(plain);
+  expect(div.querySelectorAll('a').length).toEqual(0);
+  expect(div.textContent).toEqual(plain);
 });
