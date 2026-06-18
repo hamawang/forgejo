@@ -39,7 +39,19 @@ func IsNormalPageCompleted(s string) bool {
 func MockVariableValue[T any](p *T, v T) (reset func()) {
 	old := *p
 	*p = v
-	return func() { *p = old }
+	return func() {
+		*p = old
+	}
+}
+
+func MockVariableValueWithClosure[T any](p *T, v T, afterChange func()) (reset func()) {
+	old := *p
+	*p = v
+	afterChange()
+	return func() {
+		*p = old
+		afterChange()
+	}
 }
 
 // use for global variables only
