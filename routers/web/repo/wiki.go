@@ -194,7 +194,7 @@ func renderViewPage(ctx *context.Context) (*git.Repository, *git.TreeEntry, stri
 
 	if noEntry {
 		ctx.Redirect(ctx.Repo.RepoLink + "/wiki/?action=_pages")
-		return nil, nil
+		return nil, nil, ""
 	} else if entry == nil {
 		if wikiRepo != nil {
 			wikiRepo.Close()
@@ -341,7 +341,7 @@ func renderRevisionPage(ctx *context.Context) (*git.Repository, *git.TreeEntry, 
 	data, entry, pagePath, noEntry := wikiContentsByName(ctx, commit, pageName)
 	if noEntry {
 		ctx.Redirect(ctx.Repo.RepoLink + "/wiki/?action=_pages")
-		return nil, nil
+		return nil, nil, ""
 	}
 	if entry == nil {
 		if wikiRepo != nil {
