@@ -166,6 +166,9 @@ linters:
           - forbidigo
         path: cmd
       - linters:
+          - forbidigo
+        path: build/lint-single-response
+      - linters:
           - dupl
         text: (?i)webhook
       - linters:
@@ -316,9 +319,6 @@ linters:
         linters:
           - nilnil
       - path: services/actions/context.go
-        linters:
-          - nilnil
-      - path: services/actions/task.go
         linters:
           - nilnil
       - path: services/actions/trust.go
