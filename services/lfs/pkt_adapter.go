@@ -6,6 +6,7 @@ import (
 	"io"
 	"slices"
 	"strconv"
+	"sync"
 
 	"forgejo.org/modules/storage"
 )
@@ -28,24 +29,56 @@ type PktAdapter struct {
 
 type PktBinaryDataReader struct {
 	r              io.Reader
-	remainingBytes int64
+	remainingBytes int
+	currentPktBytes int64
+	eofReached     bool
+	mu             sync.Mutex
+}
+
+func NewPktBinaryDataReader(r io.Reader, remainingBytes int) *PktBinaryDataReader {
+	return &PktBinaryDataReader{r: r, remainingBytes: remainingBytes, currentPktBytes: 0, eofReached: false}
+}
+
+func (r *PktBinaryDataReader) IsDone() bool {
+	return r.eofReached
 }
 
 func (r *PktBinaryDataReader) Read(d []byte) (int, error) {
-	if r.remainingBytes <= 0 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.eofReached {
+		return 0, io.EOF
+	}
+	if r.currentPktBytes <= 0 {
 		pktLen, err := readPacketLen(r.r)
 		if err != nil {
 			return 0, err
 		}
 		if pktLen == 0 {
+			r.eofReached = true
 			return 0, io.EOF
 		}
-		r.remainingBytes = pktLen - 4
+		r.currentPktBytes = pktLen - 4
 	}
-	bytes, err := io.LimitReader(r.r, r.remainingBytes).Read(d)
-	r.remainingBytes -= int64(bytes)
+	bytes, err := io.LimitReader(r.r, r.currentPktBytes).Read(d)
+	r.currentPktBytes -= int64(bytes)
+	r.remainingBytes -= bytes
 	return bytes, err
 }
+
+func (r *PktBinaryDataReader) Close() error {
+	buf := make([]byte, MaxPacketLength)
+	for {
+		if r.eofReached {
+			return nil
+		}
+		_, err := r.Read(buf)
+		if err != nil {
+			return err
+		}
+	}
+}
+
 
 func readPacketLen(r io.Reader) (int64, error) {
 	var pktLenHex [4]byte
@@ -64,7 +97,10 @@ func readPacketLen(r io.Reader) (int64, error) {
 func readPacket(r io.Reader) ([]byte, int, error) {
 	pktLen, err := readPacketLen(r)
 	if err != nil {
-		return nil, 0, fmt.Errorf("Failed to read packet length: %s", err)
+		return nil, 0, err
+	}
+	if pktLen > MaxPacketLength {
+		return nil, 0, fmt.Errorf("Failed to read packet length: length is to high %d > %d", pktLen, MaxPacketLength)
 	}
 	if pktLen <= 1 {
 		return nil, int(pktLen), nil
@@ -84,8 +120,8 @@ func NewPktAdapter(r io.Reader, w io.Writer) *PktAdapter {
 	return &PktAdapter{r: bufio.NewReader(r), w: bufio.NewWriter(w)}
 }
 
-func (p *PktAdapter) GetBinaryReader() *PktBinaryDataReader {
-	return &PktBinaryDataReader{p.r, 0}
+func (p *PktAdapter) GetBinaryReader(size int) *PktBinaryDataReader {
+	return NewPktBinaryDataReader(p.r, size)
 }
 
 func (p *PktAdapter) Read() ([][]byte, error) {
@@ -93,7 +129,7 @@ func (p *PktAdapter) Read() ([][]byte, error) {
 	for {
 		pkt, pktLen, err := readPacket(p.r)
 		if err != nil {
-			return nil, fmt.Errorf("Failed to read packet: %v", err)
+			return nil, err
 		}
 
 		if pktLen == 0 { // flush pkt

@@ -3,12 +3,11 @@ package lfs
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,7 +16,6 @@ import (
 	git_model "forgejo.org/models/git"
 	"forgejo.org/models/perm"
 	access_model "forgejo.org/models/perm/access"
-	quota_model "forgejo.org/models/quota"
 	repo_model "forgejo.org/models/repo"
 	"forgejo.org/models/unit"
 	user_model "forgejo.org/models/user"
@@ -30,6 +28,15 @@ import (
 
 // See https://github.com/git-lfs/git-lfs/blob/main/docs/proposals/ssh_adapter.md
 
+const (
+	batchCommand     = "batch"
+	getObjectCommand     = "get-object"
+	putObjectCommand     = "put-object"
+	lockCommand     = "lock"
+	listLockCommand     = "list-lock"
+	unlockCommand     = "unlock"
+)
+
 type OidLine struct {
 	Oid  string
 	Size int
@@ -37,11 +44,13 @@ type OidLine struct {
 }
 
 type SSHAdpater struct {
+	bridge        *HTTPBridge
+	client        *lfs_module.Client
 	ctx           context.Context
-	user          *user_model.User
+	pktAdapter    *PktAdapter
 	repository    *repo_model.Repository
 	requestedMode perm.AccessMode
-	pktAdapter    *PktAdapter
+	user          *user_model.User
 }
 
 func parseArguments(req [][]byte) (map[string]string, error) {
@@ -59,8 +68,8 @@ func parseArguments(req [][]byte) (map[string]string, error) {
 	return arguments, nil
 }
 
-func parseBatchRequest(req [][]byte) ([]OidLine, error) {
-	var oidLines []OidLine
+func parseBatchRequest(req [][]byte) ([]lfs_module.Pointer, error) {
+	var oidLines []lfs_module.Pointer
 	for _, packet := range req {
 		if packet == nil {
 			break
@@ -73,21 +82,10 @@ func parseBatchRequest(req [][]byte) ([]OidLine, error) {
 		if err != nil {
 			return oidLines, fmt.Errorf("Error parsing batch request oid's size: %q", values[1])
 		}
-		args := make(map[string]string)
-		if len(values) > 2 {
-			for _, value := range values[2:] {
-				key, value, found := strings.Cut(strings.TrimRight(value, "\n"), "=")
-				if !found {
-					return oidLines, fmt.Errorf("Error parsing batch request arguments %q: expected \"key=value\"", value)
-				}
-				args[key] = value
-			}
-		}
 		oidLines = append(oidLines,
-			OidLine{
+			lfs_module.Pointer{
 				Oid:  values[0],
-				Size: size,
-				Args: args,
+				Size: int64(size),
 			})
 	}
 	return oidLines, nil
@@ -111,18 +109,19 @@ func (s *SSHAdpater) CheckAuthorization() bool {
 	return perm.CanAccess(s.requestedMode, unit.TypeCode)
 }
 
-func (s *SSHAdpater) handleBatchRequest(lfsVerb string) (PktLine, int, error) {
-	var batchOidLine PktLine
+func (s *SSHAdpater) handleBatchRequest(repository *repo_model.Repository, lfsVerb string) (PktLine, int, error) {
 	packets, err := s.pktAdapter.Read()
 	if err != nil {
-		return batchOidLine, http.StatusBadRequest, errors.New("Failed to read LFS command")
+		return nil, http.StatusBadRequest, errors.New("Failed to read batch request data")
 	}
 
 	oidLines, err := parseBatchRequest(packets)
 	if err != nil {
-		return batchOidLine, http.StatusBadRequest, fmt.Errorf("Error parsing batch request: %v", err)
+		return nil, http.StatusBadRequest, fmt.Errorf("Error parsing batch request: %v", err)
 	}
+	s.bridge.Batch(s.ctx, s.user, repository, lfsVerb, oidLines)
 
+	var batchOidLine PktLine
 	for _, oidLine := range oidLines {
 		batchLine, err := NewPktLine(fmt.Appendf(nil, "%s %d %s", oidLine.Oid, oidLine.Size, lfsVerb))
 		if err != nil {
@@ -153,71 +152,17 @@ func (s *SSHAdpater) handlePutObjectRequest(command string, packets [][]byte) (i
 		return http.StatusBadRequest, fmt.Errorf("Size argument not found in put-object: %q %q", packets, args)
 	}
 
-	p := lfs_module.Pointer{Oid: oid}
-	if p.Size, err = strconv.ParseInt(size, 10, 64); err != nil {
+	pointer := &lfs_module.Pointer{Oid: oid}
+	if pointer.Size, err = strconv.ParseInt(size, 10, 64); err != nil {
 		return http.StatusUnprocessableEntity, fmt.Errorf("Invalid size: %q", size)
 	}
-	if !p.IsValid() {
-		return http.StatusUnprocessableEntity, fmt.Errorf("Attempt to access invalid LFS OID[%s] in %s", p.Oid, s.repository.Name)
+	if !pointer.IsValid() {
+		return http.StatusUnprocessableEntity, fmt.Errorf("Attempt to access invalid LFS OID[%s] in %s", pointer.Oid, s.repository.Name)
 	}
 
-	binaryReader := s.pktAdapter.GetBinaryReader()
-	contentStore := lfs_module.NewContentStore()
-	exists, err := contentStore.Exists(p)
+	err = s.bridge.Upload(s.ctx, s.user, s.repository, pointer, s.pktAdapter)
 	if err != nil {
-		return http.StatusInternalServerError, fmt.Errorf("Unable to check if LFS OID[%s] exist. Error: %v", p.Oid, err)
-	}
-
-	if exists {
-		ok, err := quota_model.EvaluateForUser(s.ctx, s.repository.OwnerID, quota_model.LimitSubjectSizeGitLFS)
-		if err != nil {
-			return http.StatusInternalServerError, fmt.Errorf("quota_model.EvaluateForUser: %v", err)
-		}
-		if !ok {
-			return http.StatusRequestEntityTooLarge, errors.New("quota exceeded")
-		}
-	}
-
-	uploadOrVerify := func() error {
-		if exists {
-			accessible, err := git_model.LFSObjectAccessible(s.ctx, s.user, p.Oid)
-			if err != nil {
-				return fmt.Errorf("Unable to check if LFS MetaObject [%s] is accessible. Error: %v", p.Oid, err)
-			}
-			if !accessible {
-				// The file exists but the user has no access to it.
-				// The upload gets verified by hashing and size comparison to prove access to it.
-				hash := sha256.New()
-				written, err := io.Copy(hash, binaryReader)
-				if err != nil {
-					return fmt.Errorf("Error creating hash. Error: %v", err)
-				}
-
-				if written != p.Size {
-					return fmt.Errorf("content size does not match (got %d, expected %d)", written, p.Size)
-				}
-				if hex.EncodeToString(hash.Sum(nil)) != p.Oid {
-					return lfs_module.ErrHashMismatch
-				}
-			} else {
-				_, err := io.Copy(io.Discard, binaryReader) // Discarding data
-				if err != nil {
-					return fmt.Errorf("Error discarding data: %v", err)
-				}
-			}
-		} else if err := contentStore.Put(p, binaryReader); err != nil {
-			return fmt.Errorf("error copying data: %v", err)
-		}
-		_, err := git_model.NewLFSMetaObject(s.ctx, s.repository.ID, p)
-		return err
-	}
-
-	if err := uploadOrVerify(); err != nil {
-		returnErr := fmt.Errorf("Error whilst uploadOrVerify LFS OID[%s]: %v", p.Oid, err)
-		if _, err = git_model.RemoveLFSMetaObjectByOid(s.ctx, s.repository.ID, p.Oid); err != nil {
-			returnErr = errors.Join(fmt.Errorf("Error whilst removing MetaObject for LFS OID[%s]: %v", p.Oid, err))
-		}
-		return http.StatusInternalServerError, returnErr
+		return http.StatusUnprocessableEntity, fmt.Errorf("Error uploading LFS OID[%s]: %v", pointer.Oid, err)
 	}
 	return http.StatusOK, nil
 }
@@ -237,22 +182,21 @@ func (s *SSHAdpater) handleVerifyObject(command string, packets [][]byte) (int, 
 	if err != nil {
 		return http.StatusBadRequest, fmt.Errorf("Error parsing verify-object arguments: %v", err)
 	}
-	size, ok := args["size"]
+	sizeStr, ok := args["size"]
 	if !ok {
 		return http.StatusBadRequest, fmt.Errorf("Size argument not found in verify-object: %q %q", packets, args)
 	}
-
-	p := lfs_module.Pointer{Oid: oid}
-	if p.Size, err = strconv.ParseInt(size, 10, 64); err != nil {
-		return http.StatusUnprocessableEntity, fmt.Errorf("Invalid size: %q", size)
-	}
-	contentStore := lfs_module.NewContentStore()
-	ok, err = contentStore.Verify(p)
+	size, err := strconv.ParseInt(sizeStr, 10, 64)
 	if err != nil {
-		return http.StatusInternalServerError, fmt.Errorf("Error whilst verifying LFS OID[%s]: %v", p.Oid, err)
-	} else if !ok {
-		return http.StatusNotFound, fmt.Errorf("LFS OID[%s] not found", p.Oid)
+		return http.StatusBadRequest, fmt.Errorf("Size argument (%s) cannot be parsed as an integer in verify-object: %v", sizeStr, err)
 	}
+
+	pointer := &lfs_module.Pointer{Oid: oid, Size: size}
+	err = s.bridge.Verify(s.ctx, s.user, s.repository, pointer)
+	if err != nil {
+		return http.StatusBadRequest, fmt.Errorf("verify-object failed: %v", err)
+	}
+
 	return http.StatusOK, nil
 }
 
@@ -288,42 +232,44 @@ func (s *SSHAdpater) handleGetObjectRequest(command string) (int, error) {
 	return http.StatusOK, nil
 }
 
-func (s *SSHAdpater) handleListLockRequest() (PktLine, int, error) {
-	var lockSpec PktLine
-	cursor := 0
-	limit := 100
-
-	lockList, err := git_model.GetLFSLockByRepoID(s.ctx, s.repository.ID, cursor, limit)
+func (s *SSHAdpater) handleListLockRequest(packets [][]byte) (PktLine, int, error) {
+	requestArgs, err := parseArguments(packets[1:])
 	if err != nil {
-		return lockSpec, http.StatusUnprocessableEntity, fmt.Errorf(
-			"Unable to list locks for repository ID[%d]: Error: %v", s.repository.ID, err)
+		return nil, http.StatusBadRequest, fmt.Errorf("Error parsing list-lock arguments: %v", err)
 	}
-	for _, lock := range lockList {
-		idLine, err := NewPktLine(fmt.Appendf(nil, "lock %d", lock.ID))
+
+	var lockSpec PktLine
+	lockList, err := s.bridge.ListLock(s.ctx, s.user, s.repository, requestArgs)
+	if err != nil {
+		return nil, http.StatusInternalServerError, fmt.Errorf("error requesting lock list from bridge: %v", err)
+	}
+
+	for _, lock := range lockList.Locks {
+		idLine, err := NewPktLine(fmt.Appendf(nil, "lock %s", lock.ID))
 		if err != nil {
-			return lockSpec, http.StatusInternalServerError, fmt.Errorf("error creating PktLine for lock[%d] id", lock.ID)
+			return lockSpec, http.StatusInternalServerError, fmt.Errorf("error creating PktLine for lock[%s] id", lock.ID)
 		}
-		pathLine, err := NewPktLine(fmt.Appendf(nil, "path %d %s", lock.ID, lock.Path))
+		pathLine, err := NewPktLine(fmt.Appendf(nil, "path %s %s", lock.ID, lock.Path))
 		if err != nil {
-			return lockSpec, http.StatusInternalServerError, fmt.Errorf("error creating PktLine for lock[%d] patch", lock.ID)
+			return lockSpec, http.StatusInternalServerError, fmt.Errorf("error creating PktLine for lock[%s] patch", lock.ID)
 		}
-		atLine, err := NewPktLine(fmt.Appendf(nil, "locked-at %d %s", lock.ID, lock.Created.Format(time.RFC3339)))
+		atLine, err := NewPktLine(fmt.Appendf(nil, "locked-at %s %s", lock.ID, lock.LockedAt.Format(time.RFC3339)))
 		if err != nil {
-			return lockSpec, http.StatusInternalServerError, fmt.Errorf("error creating PktLine for lock[%d] locked-at", lock.ID)
+			return lockSpec, http.StatusInternalServerError, fmt.Errorf("error creating PktLine for lock[%s] locked-at", lock.ID)
 		}
-		ownerNameLine, err := NewPktLine(fmt.Appendf(nil, "ownername %d %s", lock.ID, lock.Owner.Name))
+		ownerNameLine, err := NewPktLine(fmt.Appendf(nil, "ownername %s %s", lock.ID, lock.Owner.Name))
 		if err != nil {
-			return lockSpec, http.StatusInternalServerError, fmt.Errorf("error creating PktLine for lock[%d] ownername", lock.ID)
+			return lockSpec, http.StatusInternalServerError, fmt.Errorf("error creating PktLine for lock[%s] ownername", lock.ID)
 		}
 		var owning string
-		if lock.OwnerID == s.user.ID {
+		if lock.Owner.Name == s.user.Name {
 			owning = "ours"
 		} else {
 			owning = "theirs"
 		}
-		ownerLine, err := NewPktLine(fmt.Appendf(nil, "owner %d %s", lock.ID, owning))
+		ownerLine, err := NewPktLine(fmt.Appendf(nil, "owner %s %s", lock.ID, owning))
 		if err != nil {
-			return lockSpec, http.StatusInternalServerError, fmt.Errorf("error creating PktLine for lock[%d] owner", lock.ID)
+			return lockSpec, http.StatusInternalServerError, fmt.Errorf("error creating PktLine for lock[%s] owner", lock.ID)
 		}
 		lockSpec = slices.Concat(lockSpec, idLine, pathLine, atLine, ownerNameLine, ownerLine)
 	}
@@ -331,7 +277,7 @@ func (s *SSHAdpater) handleListLockRequest() (PktLine, int, error) {
 }
 
 func HandleLFSTransfer(ctx context.Context, results *private.ServCommandResults, pktAdapter *PktAdapter,
-	requestedMode perm.AccessMode, lfsVerb string,
+	requestedMode perm.AccessMode, lfsVerb, tokenString string,
 ) error {
 	if !setting.LFS.StartServer {
 		return fmt.Errorf("LFS isn't enabled")
@@ -348,7 +294,15 @@ func HandleLFSTransfer(ctx context.Context, results *private.ServCommandResults,
 	if err != nil {
 		return fmt.Errorf("You must have pull access to %s/%s: %v", results.OwnerName, results.RepoName, err)
 	}
-	sshAdapter := SSHAdpater{ctx: ctx, user: user, repository: repository, requestedMode: requestedMode, pktAdapter: pktAdapter}
+	localUrl, err := url.Parse(setting.LocalURL)
+	if err != nil {
+		return fmt.Errorf("Cannot create local url for LFS HTTP bridge: %v", err)
+	}
+	client := lfs_module.NewClient(localUrl, nil)
+	sshAdapter := SSHAdpater{
+		bridge: newHTTPBridge(tokenString), client: &client, ctx: ctx, pktAdapter: pktAdapter, repository: repository,
+		requestedMode: requestedMode, user: user,
+	}
 	if !sshAdapter.CheckAuthorization() {
 		return fmt.Errorf("Not authorized to access repository")
 	}
@@ -386,6 +340,9 @@ func HandleLFSTransfer(ctx context.Context, results *private.ServCommandResults,
 	for {
 		packets, err = pktAdapter.Read()
 		if err != nil {
+			if err == io.EOF { // client closed connection
+				return nil
+			}
 			statusErr := pktAdapter.WriteHTTPError(http.StatusInternalServerError, "Failed to read LFS command")
 			if statusErr != nil {
 				err = errors.Join(err, statusErr)
@@ -415,7 +372,7 @@ func HandleLFSTransfer(ctx context.Context, results *private.ServCommandResults,
 		}
 
 		if command == "batch" {
-			batchOidLine, status, err := sshAdapter.handleBatchRequest(lfsVerb)
+			batchOidLine, status, err := sshAdapter.handleBatchRequest(repository, lfsVerb)
 			if err != nil {
 				statusErr := pktAdapter.WriteHTTPError(status, err.Error())
 				if statusErr != nil {
@@ -433,7 +390,7 @@ func HandleLFSTransfer(ctx context.Context, results *private.ServCommandResults,
 				return fmt.Errorf("Error sending batch response: %v", err)
 			}
 		} else if command == "list-lock" {
-			lockSpec, status, err := sshAdapter.handleListLockRequest()
+			lockSpec, status, err := sshAdapter.handleListLockRequest(packets)
 			if err != nil {
 				statusErr := pktAdapter.WriteHTTPError(status, err.Error())
 				if statusErr != nil {
