@@ -60,6 +60,20 @@ func TestConfigureActionRunTitle(t *testing.T) {
 			runName:       "${{ inputs.does_not_exist }}",
 			expectedTitle: defaultTitle,
 		},
+		{
+			name:          "works with forgejo action expressions (fallback expression)",
+			runName:       "${{ inputs.does_not_exists && 'true' || 'false' }}",
+			expectedTitle: "false",
+		},
+		{
+			name: "crazy kitchen-sink expression",
+			runName: `${{ startsWith(forgejo.actor, 'some') && contains(forgejo.ref, 'main') &&
+  format('{0}::{1}@{2} ({3})', forgejo.actor, forgejo.workflow, inputs.env || vars.region,
+   join(fromJSON('["push","manual"]'), '/')) || 'blocked' }}`,
+			inputs:        map[string]any{"env": "staging"},
+			vars:          map[string]string{"region": "eu"},
+			expectedTitle: "someone::testing.yml@staging (push/manual)",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			run := &actions_model.ActionRun{
