@@ -111,3 +111,23 @@ dialog .actions .ui.button.danger {
 dialog .actions .ui.button .svg {
   margin-inline-end: 5px;
 }
+
+dialog#search-syntax-modal .tw-grid {
+  row-gap: .5em;
+}
+
+dialog#search-syntax-modal .dl-inner-grid {
+  display: grid;
+  grid-template-columns: 1fr 3fr;
+}
+
+@media only screen and (max-width: 650px) {
+  dialog#search-syntax-modal .dl-inner-grid {
+    grid-template-columns: 1fr 1.5fr;
+  }
+
+  dialog#search-syntax-modal .dl-inner-grid dd,
+  dialog#search-syntax-modal .dl-inner-grid dt {
+    display: inline-flex;
+  }
+}
