@@ -67,6 +67,7 @@ func TestActionsPullRequestCommitStatus(t *testing.T) {
 				Operation: "create",
 				TreePath:  fmt.Sprintf(".forgejo/workflows/%s.yml", onType),
 				ContentReader: strings.NewReader(fmt.Sprintf(`name: %[1]s
+run-name: "PR: ${{ forgejo.event.action }}"
 on:
   pull_request:
     types:
@@ -146,6 +147,7 @@ jobs:
 			event, err := actionRun.GetPullRequestEventPayload()
 			require.NoError(t, err)
 			assert.Equal(t, action, event.Action)
+			assert.Equal(t, fmt.Sprintf("PR: %s", action), actionRun.Title)
 		}
 
 		type assertType func(t *testing.T, sha, onType string, action api.HookIssueAction, actionRuns []*actions_model.ActionRun)
