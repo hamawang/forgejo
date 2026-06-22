@@ -14,6 +14,7 @@ import (
 	"forgejo.org/modules/log"
 	"forgejo.org/modules/setting"
 	"forgejo.org/modules/test"
+	apiv1 "forgejo.org/routers/api/v1"
 	f3_context "forgejo.org/services/f3/context"
 	f3_driver "forgejo.org/services/f3/driver"
 	driver_options "forgejo.org/services/f3/driver/options"
@@ -31,6 +32,12 @@ import (
 func TestServicesF3(t *testing.T) {
 	defer test.MockVariableValue(&f3_driver.PullRequestAddToQueue, func(ctx context.Context, pr *issues_model.PullRequest) {})()
 	defer test.MockVariableValue(&setting.SSH.RootPath, t.TempDir())()
+	defer test.MockVariableValue(&setting.DisableGitHooks, false)()
+
+	// because setting.IsInTesting == true, it will record the
+	// middleware sequence of each route it builds
+	apiv1.Routes()
+
 	// the server will be used when obtaining avatars
 	onApplicationRun(t, func(t *testing.T, u *url.URL) {
 		log.SetConsoleLogger(log.DEFAULT, "console", log.TRACE)

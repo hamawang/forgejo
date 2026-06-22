@@ -8,7 +8,7 @@ import (
 
 	"forgejo.org/modules/setting"
 	apiv1_permissions "forgejo.org/routers/api/v1/permissions"
-	apiv1_permissions_tests "forgejo.org/routers/api/v1/permissions/tests"
+	apiv1_permissions_testhelpers "forgejo.org/routers/api/v1/permissions/testhelpers"
 	f3_context "forgejo.org/services/f3/context"
 	f3_permissions_api "forgejo.org/services/f3/permissions/api"
 )
@@ -29,6 +29,6 @@ func Check(ctx context.Context, f CheckFunc, methodsAndPattern string) {
 	}
 	f(f3Ctx)
 	if setting.IsInTesting {
-		apiv1_permissions_tests.MustMatch(f, f3_permissions_api.GetPermissionsCheckCalled(), methodsAndPattern)
+		apiv1_permissions_testhelpers.MustMatch(f, f3_permissions_api.GetPermissionsCheckCalled(), methodsAndPattern)
 	}
 }
