@@ -927,7 +927,8 @@
 	"settings.authorized_integration.name.required": "Авторизованной интеграции необходимо название.",
 	"settings.authorized_integration.delete.header": "Удалить авторизованную интеграцию",
 	"search.match_inside_quotes": "Включить лишь результаты, идентичные термину в кавычках",
-	"search.docs": "<a target=\"_blank\" rel=\"noopener noreferrer\" href=\"%[1]s\">В документации</a> есть подробная информация о поиске, операторах и фильтрах.",
-	"settings.authorized_integration.claims.generic": "Общие правила JWT",
-	"actions.runners.edit_runner.regenerate_token_label": "Обновить токен"
+	"search.docs": "<a target=\"_blank\" rel=\"noopener noreferrer\" href=\"%[1]s\">Ознакомьтесь с документацией</a>, чтобы узнать больше о поиске, операторах и фильтрах.",
+	"settings.authorized_integration.claims.generic": "Обычные правила JWT",
+	"actions.runners.edit_runner.regenerate_token_label": "Обновить токен",
+	"settings.authorized_integration.field.claim_rules": "Правила заявления в JSON"
 }

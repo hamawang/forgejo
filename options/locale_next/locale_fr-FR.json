@@ -869,5 +869,23 @@
 	"settings.authorized_integration.edit_page_title": "Intégration autorisée <b>%s</b>",
 	"settings.authorized_integration.field.name": "Nom",
 	"settings.authorized_integration.field.description": "Description",
-	"settings.authorized_integration.field.description.placeholder": "Sert à publier des paquets lorsque..."
+	"settings.authorized_integration.field.description.placeholder": "Sert à publier des paquets lorsque...",
+	"migrate.in_progress.issues.progress": {
+		"one": "%[1]d issue migré",
+		"many": "%[1]d issues migrés",
+		"other": "%[1]d issues migrés"
+	},
+	"migrate.in_progress.pulls.progress": {
+		"one": "%[1]d pull request migré",
+		"many": "%[1]d pull requests migrés",
+		"other": "%[1]d pull requests migrés"
+	},
+	"search.match_inside_quotes": "Inclure uniquement les résultats correspondant au terme entre guillemets",
+	"search.docs": "<a target=\"_blank\" rel=\"noopener noreferrer\" href=\"%[1]s\">Voir la documentation</a> pour plus de détails sur la recherche, les opérateurs et les filtres.",
+	"actions.runs.prioritize_run": "Prioriser l'exécution",
+	"actions.runs.deprioritize_run": "Ne pas prioriser l'exécution",
+	"actions.runs.options": "Options",
+	"actions.runs.prioritization_success": "L'exécution du workflow #%d est maintenant priorisée.",
+	"actions.runs.deprioritization_success": "L'exécution du workflow #%d ne sera plus priorisée.",
+	"actions.jobs.not_started": "pas commencé"
 }
