@@ -1473,3 +1473,41 @@ func TestActionsWorkflowDispatchRunName(t *testing.T) {
 		assert.Len(t, jobs, 1)
 	})
 }
+
+func TestActionsScheduledWorkflowRunName(t *testing.T) {
+	onApplicationRun(t, func(t *testing.T, u *url.URL) {
+		user2 := unittest.AssertExistsAndLoadBean(t, &user_model.User{ID: 2})
+
+		const workflowContent = `name: scheduled run-name test
+run-name: "Scheduled: ${{ forgejo.event_name }}"
+on:
+  schedule:
+    - cron: "* * * * *"
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo OK
+`
+		var sha string
+		repo := forgery.CreateRepository(t, user2, &forgery.CreateRepositoryOptions{
+			Files: forgery.MapFS{
+				".forgejo/workflows/scheduled.yml": forgery.MapFile(workflowContent),
+			},
+			LatestSha: &sha,
+		})
+
+		schedules, err := db.Find[actions_model.ActionSchedule](t.Context(), actions_model.FindScheduleOptions{RepoID: repo.ID})
+		require.NoError(t, err)
+		require.Len(t, schedules, 1)
+
+		require.NoError(t, actions_service.CreateScheduleTask(db.DefaultContext, schedules[0]))
+
+		run := unittest.AssertExistsAndLoadBean(t, &actions_model.ActionRun{RepoID: repo.ID, ScheduleID: schedules[0].ID})
+		assert.Equal(t, "Scheduled: schedule", run.Title)
+
+		jobs, err := actions_model.GetRunJobsByRunID(t.Context(), run.ID)
+		require.NoError(t, err)
+		assert.Len(t, jobs, 1)
+	})
+}
